@@ -13,6 +13,7 @@ async function connectDB() {
   try {
     const conn = await mongoose.connect(uri, {
       serverSelectionTimeoutMS: 5000,
+      dbName: 'smartsched'
     });
     isConnected = true;
     console.log(`MongoDB Connected: ${conn.connection.host} | Database: ${conn.connection.name}`);
