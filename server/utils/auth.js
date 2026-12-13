@@ -1,10 +1,24 @@
 const crypto = require('crypto');
 
-const JWT_SECRET = process.env.JWT_SECRET || (() => {
-  console.warn('WARNING: JWT_SECRET environment variable is not set; using an ephemeral runtime secret.');
-  return crypto.randomBytes(32).toString('hex');
-})();
 const TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
+let ephemeralFallback = null;
+
+function getJwtSecret() {
+  if (process.env.JWT_SECRET && process.env.JWT_SECRET.trim()) {
+    return process.env.JWT_SECRET.trim();
+  }
+  if (process.env.MONGODB_URI && process.env.MONGODB_URI.trim()) {
+    return crypto
+      .createHmac('sha256', 'smartsched-derived-jwt-key-v1')
+      .update(process.env.MONGODB_URI.trim())
+      .digest('hex');
+  }
+  if (!ephemeralFallback) {
+    console.warn('WARNING: Neither JWT_SECRET nor MONGODB_URI is set; using an ephemeral runtime secret.');
+    ephemeralFallback = crypto.randomBytes(32).toString('hex');
+  }
+  return ephemeralFallback;
+}
 
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -33,6 +47,7 @@ function base64UrlDecode(str) {
 }
 
 function signToken(payload, ttlSeconds = TOKEN_TTL_SECONDS) {
+  const secret = getJwtSecret();
   const header = { alg: 'HS256', typ: 'JWT' };
   const now = Math.floor(Date.now() / 1000);
   const body = {
@@ -44,7 +59,7 @@ function signToken(payload, ttlSeconds = TOKEN_TTL_SECONDS) {
   const encodedBody = base64UrlEncode(JSON.stringify(body));
   const signingInput = `${encodedHeader}.${encodedBody}`;
   const signature = crypto
-    .createHmac('sha256', JWT_SECRET)
+    .createHmac('sha256', secret)
     .update(signingInput)
     .digest();
   return `${signingInput}.${base64UrlEncode(signature)}`;
@@ -55,10 +70,11 @@ function verifyToken(token) {
   const parts = token.split('.');
   if (parts.length !== 3) return null;
 
+  const secret = getJwtSecret();
   const [encodedHeader, encodedBody, encodedSig] = parts;
   const signingInput = `${encodedHeader}.${encodedBody}`;
   const expectedSig = base64UrlEncode(
-    crypto.createHmac('sha256', JWT_SECRET).update(signingInput).digest()
+    crypto.createHmac('sha256', secret).update(signingInput).digest()
   );
 
   const a = Buffer.from(encodedSig, 'utf8');
