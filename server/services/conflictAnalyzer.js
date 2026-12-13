@@ -114,13 +114,14 @@ function analyzeScheduleConflicts({
     // H11: Bounds & early wrap-up
     const effectiveMaxP = (d >= 0 && d < D) ? dayMaxPeriods[d] : P;
     if (d < 0 || d >= D || startP < 0 || (startP + dur) > effectiveMaxP) {
-      const isWedCutoff = dayName === 'Wed' && (startP + dur) > effectiveMaxP;
+      const dt = Array.isArray(settings?.dayTimings) ? settings.dayTimings.find(t => t.day === dayName) : null;
+      const isEarlyCutoff = effectiveMaxP < P && (startP + dur) > effectiveMaxP;
       conflicts.push({
         rule: 'H11',
-        category: isWedCutoff ? 'Wednesday Early Dismissal' : 'Outside Working Hours',
+        category: isEarlyCutoff ? `${dayName} Early Dismissal` : 'Outside Working Hours',
         title: `${desc.subjectCode} (${desc.sectionName}) does not fit in ${dayName} hours`,
-        message: isWedCutoff
-          ? `${desc.subjectCode} (${dur}h) at ${dayName} ${startLabel} extends past Wednesday's 3:30 PM early dismissal cutoff.`
+        message: isEarlyCutoff
+          ? `${desc.subjectCode} (${dur}h) at ${dayName} ${startLabel} extends past ${dayName}'s ${dt?.end ? `${dt.end} ` : ''}early dismissal cutoff.`
           : `${desc.subjectCode} (${dur}h) at ${dayName} ${startLabel} exceeds daily working period bounds.`,
         day: d,
         dayName,

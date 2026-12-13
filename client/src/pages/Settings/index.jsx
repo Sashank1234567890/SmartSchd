@@ -137,14 +137,48 @@ export default function SettingsPage() {
   };
 
   const updateDayTiming = (dayName, field, value) => {
+    const totalP = periods.length || 9;
+    const defaultFullEnd = periods[periods.length - 1]?.end || '17:30';
     setDayTimings(prev => {
       const exists = prev.find(d => d.day === dayName);
-      if (exists) {
-        return prev.map(d => d.day === dayName ? { ...d, [field]: value } : d);
-      } else {
-        return [...prev, { day: dayName, start: '09:30', end: '17:30', maxPeriodIndex: 9, note: 'Full Day', [field]: value }];
+      const base = exists || { day: dayName, start: '09:30', end: defaultFullEnd, maxPeriodIndex: totalP, note: 'Full Day' };
+      const next = { ...base, [field]: value };
+      if (field === 'maxPeriodIndex') {
+        if (value >= totalP) {
+          if (base.end === '15:30') next.end = defaultFullEnd;
+          if (!base.note || /early|wrap-up/i.test(base.note)) {
+            next.note = `Full Day (${next.start} - ${next.end})`;
+          }
+        } else if (value === 6) {
+          if (base.end === defaultFullEnd || base.end === '17:30') next.end = '15:30';
+          if (!base.note || /full day/i.test(base.note)) {
+            next.note = `Early Wrap-Up (${next.start} - ${next.end})`;
+          }
+        }
       }
+      if (exists) {
+        return prev.map(d => d.day === dayName ? next : d);
+      }
+      return [...prev, next];
     });
+  };
+
+  const clearAllEarlyDismissals = () => {
+    const totalP = periods.length || 9;
+    const defaultStart = periods[0]?.start || '09:30';
+    const defaultFullEnd = periods[periods.length - 1]?.end || '17:30';
+    setDayTimings(workingDays.map((day) => {
+      const existing = dayTimings.find(d => d.day === day);
+      const start = existing?.start || defaultStart;
+      const end = existing?.end && existing.end !== '15:30' ? existing.end : defaultFullEnd;
+      return {
+        day,
+        start,
+        end,
+        maxPeriodIndex: totalP,
+        note: `Full Day (${start} - ${end})`
+      };
+    }));
   };
 
   const handleSave = async (e) => {
@@ -290,91 +324,121 @@ export default function SettingsPage() {
 
       {/* Section 2: Day-Wise College Operating Hours */}
       <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-xs space-y-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center space-x-2">
-            <Clock className="w-5 h-5 text-sky-600" />
-            <h3 className="text-base font-bold text-slate-900">Day-Wise College Operating Hours</h3>
-          </div>
-          <span className="text-xs bg-sky-50 text-sky-700 px-2.5 py-1 rounded-md font-semibold border border-sky-200">
-            Wed Early Dismissal (3:30 PM) Active
-          </span>
-        </div>
-        <p className="text-xs text-slate-500">
-          Configure start and end times per day. Standard college hours are 09:30 AM to 05:30 PM, with Wednesdays concluding early at 03:30 PM.
-        </p>
-
-        <div className="overflow-x-auto border border-slate-200 rounded-lg">
-          <table className="min-w-full divide-y divide-slate-200 text-sm">
-            <thead className="bg-slate-50 text-slate-700 font-semibold text-xs">
-              <tr>
-                <th className="px-3 py-2.5 text-left w-28">Day</th>
-                <th className="px-3 py-2.5 text-left w-36">College Start</th>
-                <th className="px-3 py-2.5 text-left w-36">College End</th>
-                <th className="px-3 py-2.5 text-left w-36">Cutoff Period</th>
-                <th className="px-3 py-2.5 text-left">Schedule Notes</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200 bg-white">
-              {workingDays.map((day) => {
-                const dt = dayTimings.find(d => d.day === day) || {
-                  day,
-                  start: '09:30',
-                  end: day === 'Wed' ? '15:30' : '17:30',
-                  maxPeriodIndex: day === 'Wed' ? 6 : 9,
-                  note: day === 'Wed' ? 'Early Wrap-Up (9:30 AM - 3:30 PM)' : 'Full Day (9:30 AM - 5:30 PM)'
-                };
-                return (
-                  <tr key={day} className={day === 'Wed' ? 'bg-amber-50/40' : 'hover:bg-slate-50/50'}>
-                    <td className="px-3 py-2.5 font-bold text-xs text-slate-900">
-                      {day}
-                      {day === 'Wed' && (
-                        <span className="ml-1.5 text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.2 rounded font-semibold">
-                          3:30 PM Wrap-up
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <input
-                        type="time"
-                        value={dt.start}
-                        onChange={(e) => updateDayTiming(day, 'start', e.target.value)}
-                        className="w-full px-2 py-1 text-xs rounded border border-slate-300 focus:outline-none focus:ring-1 focus:ring-sky-500 font-mono"
-                      />
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <input
-                        type="time"
-                        value={dt.end}
-                        onChange={(e) => updateDayTiming(day, 'end', e.target.value)}
-                        className="w-full px-2 py-1 text-xs rounded border border-slate-300 focus:outline-none focus:ring-1 focus:ring-sky-500 font-mono"
-                      />
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <select
-                        value={dt.maxPeriodIndex ?? 9}
-                        onChange={(e) => updateDayTiming(day, 'maxPeriodIndex', parseInt(e.target.value, 10))}
-                        className="w-full px-2 py-1 text-xs rounded border border-slate-300 focus:outline-none focus:ring-1 focus:ring-sky-500"
+        {(() => {
+          const totalP = periods.length || 9;
+          const earlyDays = workingDays.filter((day) => {
+            const dt = dayTimings.find(d => d.day === day);
+            return dt && typeof dt.maxPeriodIndex === 'number' && dt.maxPeriodIndex < totalP;
+          });
+          return (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center space-x-2">
+                  <Clock className="w-5 h-5 text-sky-600" />
+                  <h3 className="text-base font-bold text-slate-900">Day-Wise College Operating Hours</h3>
+                </div>
+                <div className="flex items-center gap-2">
+                  {earlyDays.length > 0 ? (
+                    <>
+                      <span className="text-xs bg-amber-50 text-amber-800 px-2.5 py-1 rounded-md font-semibold border border-amber-200">
+                        Early Dismissal Active ({earlyDays.join(', ')})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={clearAllEarlyDismissals}
+                        className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 px-2.5 py-1 rounded-md font-semibold border border-slate-300 transition cursor-pointer"
                       >
-                        <option value={7}>P6 (Until 3:30 PM)</option>
-                        <option value={8}>P7 (Until 4:35 PM)</option>
-                        <option value={9}>P8 (Until 5:30 PM Full Day)</option>
-                      </select>
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <input
-                        type="text"
-                        value={dt.note}
-                        placeholder="e.g. Regular Day or Early Wrap-Up"
-                        onChange={(e) => updateDayTiming(day, 'note', e.target.value)}
-                        className="w-full px-2 py-1 text-xs rounded border border-slate-300 focus:outline-none focus:ring-1 focus:ring-sky-500"
-                      />
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                        Remove Early Dismissal
+                      </button>
+                    </>
+                  ) : (
+                    <span className="text-xs bg-emerald-50 text-emerald-700 px-2.5 py-1 rounded-md font-semibold border border-emerald-200">
+                      Full Day Schedule (No Early Dismissal)
+                    </span>
+                  )}
+                </div>
+              </div>
+              <p className="text-xs text-slate-500">
+                Configure start times, end times, and cutoff periods per day. Set Cutoff Period to "Full Day (No Early Dismissal)" to schedule classes across all periods.
+              </p>
+
+              <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                <table className="min-w-full divide-y divide-slate-200 text-sm">
+                  <thead className="bg-slate-50 text-slate-700 font-semibold text-xs">
+                    <tr>
+                      <th className="px-3 py-2.5 text-left w-36">Day</th>
+                      <th className="px-3 py-2.5 text-left w-32">College Start</th>
+                      <th className="px-3 py-2.5 text-left w-32">College End</th>
+                      <th className="px-3 py-2.5 text-left w-48">Cutoff Period</th>
+                      <th className="px-3 py-2.5 text-left">Schedule Notes</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 bg-white">
+                    {workingDays.map((day) => {
+                      const dt = dayTimings.find(d => d.day === day) || {
+                        day,
+                        start: '09:30',
+                        end: periods[periods.length - 1]?.end || '17:30',
+                        maxPeriodIndex: totalP,
+                        note: 'Full Day'
+                      };
+                      const isEarly = typeof dt.maxPeriodIndex === 'number' && dt.maxPeriodIndex < totalP;
+                      return (
+                        <tr key={day} className={isEarly ? 'bg-amber-50/40' : 'hover:bg-slate-50/50'}>
+                          <td className="px-3 py-2.5 font-bold text-xs text-slate-900">
+                            {day}
+                            {isEarly && (
+                              <span className="ml-1.5 text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.2 rounded font-semibold">
+                                {dt.end} Wrap-up
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <input
+                              type="time"
+                              value={dt.start}
+                              onChange={(e) => updateDayTiming(day, 'start', e.target.value)}
+                              className="w-full px-2 py-1 text-xs rounded border border-slate-300 focus:outline-none focus:ring-1 focus:ring-sky-500 font-mono"
+                            />
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <input
+                              type="time"
+                              value={dt.end}
+                              onChange={(e) => updateDayTiming(day, 'end', e.target.value)}
+                              className="w-full px-2 py-1 text-xs rounded border border-slate-300 focus:outline-none focus:ring-1 focus:ring-sky-500 font-mono"
+                            />
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <select
+                              value={dt.maxPeriodIndex ?? totalP}
+                              onChange={(e) => updateDayTiming(day, 'maxPeriodIndex', parseInt(e.target.value, 10))}
+                              className="w-full px-2 py-1 text-xs rounded border border-slate-300 focus:outline-none focus:ring-1 focus:ring-sky-500"
+                            >
+                              <option value={6}>Early Wrap-Up (First 6 slots)</option>
+                              <option value={7}>Cutoff after 7 slots</option>
+                              <option value={8}>Cutoff after 8 slots</option>
+                              <option value={totalP}>Full Day ({totalP} slots — No Early Dismissal)</option>
+                            </select>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <input
+                              type="text"
+                              value={dt.note}
+                              placeholder="e.g. Regular Day or Early Wrap-Up"
+                              onChange={(e) => updateDayTiming(day, 'note', e.target.value)}
+                              className="w-full px-2 py-1 text-xs rounded border border-slate-300 focus:outline-none focus:ring-1 focus:ring-sky-500"
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          );
+        })()}
       </div>
 
       {/* Section 3: Period Timetable Grid & Breaks */}

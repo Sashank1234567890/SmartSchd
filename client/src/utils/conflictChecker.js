@@ -127,8 +127,8 @@ export function simulateMoveConflicts({
     const d = moved.day;
     const dName = DAYS[d] || `Day ${d + 1}`;
     const dt = dayTimingMap[dName];
-    const isWed = dName === 'Wed';
-    const dayMax = isWed ? Math.min(maxP, 6) : (dt?.maxPeriodIndex ?? maxP);
+    const dayMax = (dt && typeof dt.maxPeriodIndex === 'number') ? Math.min(maxP, dt.maxPeriodIndex) : maxP;
+    const isEarlyCutoff = dayMax < maxP;
 
     const movedDesc = describeClass(moved, maps);
     const sec = sectionMap[moved.sectionId];
@@ -136,15 +136,15 @@ export function simulateMoveConflicts({
     const rm = roomMap[moved.roomId];
     const lunchSlot = getSectionLunchPeriod(sec);
 
-    // 1. Bounds / Wednesday cutoff
+    // 1. Bounds / Day cutoff
     if (d < 0 || d >= numDays || startP < 0 || startP + dur > dayMax) {
       addConflict({
         rule: 'H11',
-        category: isWed ? 'Wednesday Early Dismissal' : 'Outside Working Hours',
-        shortTag: isWed ? 'Wed Cutoff' : 'Out of Bounds',
+        category: isEarlyCutoff ? `${dName} Early Dismissal` : 'Outside Working Hours',
+        shortTag: isEarlyCutoff ? `${dName} Cutoff` : 'Out of Bounds',
         title: `${movedDesc.subjectCode} (${dur}h) doesn't fit on ${dName} ${movedDesc.periodLabel}`,
-        message: isWed
-          ? `${movedDesc.subjectCode} (${dur}h) at ${dName} ${movedDesc.periodLabel} runs past Wednesday's 3:30 PM dismissal.`
+        message: isEarlyCutoff
+          ? `${movedDesc.subjectCode} (${dur}h) at ${dName} ${movedDesc.periodLabel} runs past ${dName}'s ${dt?.end ? `${dt.end} ` : ''}dismissal.`
           : `${movedDesc.subjectCode} (${dur}h) at ${dName} ${movedDesc.periodLabel} exceeds daily period limits.`,
         day: d,
         dayName: dName,

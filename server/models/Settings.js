@@ -126,12 +126,6 @@ settingsSchema.statics.getSingleton = async function(ownerId = null) {
     if (!doc.dayTimings || doc.dayTimings.length === 0) {
       doc.dayTimings = defaultDayTimings;
       modified = true;
-    } else {
-      const wed = doc.dayTimings.find(d => d.day === 'Wed');
-      if (wed && wed.maxPeriodIndex !== 6) {
-        wed.maxPeriodIndex = 6;
-        modified = true;
-      }
     }
     if (doc.periods && doc.periods.length <= 7) {
       doc.periods = defaultPeriods;

@@ -354,6 +354,14 @@ export default function TimetableViewer() {
     return m;
   }, [dayTimings]);
 
+  const maxPeriods = periodLabels.length || 9;
+  const isDayEarlyCutoff = (dt) => Boolean(dt && typeof dt.maxPeriodIndex === 'number' && dt.maxPeriodIndex < maxPeriods);
+  const earlyDismissalDays = useMemo(
+    () => DAYS.slice(0, numDays).filter(d => isDayEarlyCutoff(dayTimingMap[d])),
+    [dayTimingMap, numDays, maxPeriods]
+  );
+  const hasWedEarlyDismissal = isDayEarlyCutoff(dayTimingMap['Wed']);
+
   const groupedSections = useMemo(() => {
     const g = {};
     effectiveSections.forEach(s => {
@@ -416,7 +424,6 @@ export default function TimetableViewer() {
     return assgn;
   }, [schedule, viewMode, selectedBranchId, selectedTeacherId, selectedRoomId]);
 
-  const maxPeriods = periodLabels.length || 9;
   const grid = useMemo(() => {
     const g = Array.from({ length: maxPeriods }, () => Array.from({ length: numDays }, () => null));
 
@@ -639,15 +646,15 @@ export default function TimetableViewer() {
   const exportCSV = () => {
     const dayHeaders = DAYS.slice(0, numDays).map(d => {
       const dt = dayTimingMap[d];
-      if (d === 'Wed') return 'Wed (09:30-15:30 [45m Classes])';
+      if (d === 'Wed' && hasWedEarlyDismissal) return `Wed (${dt.start}-${dt.end} [45m Classes])`;
       return dt ? `${d} (${dt.start}-${dt.end})` : d;
     });
-    const rows = [['Period & Time (Standard vs Wed)', ...dayHeaders]];
+    const rows = [[hasWedEarlyDismissal ? 'Period & Time (Standard vs Wed)' : 'Period & Time', ...dayHeaders]];
     grid.forEach((row, pi) => {
       const isBreak = periodLabels[pi]?.isBreak;
       const label = periodLabels[pi]?.label || `Period ${pi + 1}`;
       const timeStr = periodLabels[pi]?.timeRange ? ` [Standard: ${periodLabels[pi].timeRange}]` : '';
-      const wedTimeStr = WED_PERIOD_TIMES[pi] ? ` [Wed: ${WED_PERIOD_TIMES[pi]}]` : '';
+      const wedTimeStr = (hasWedEarlyDismissal && WED_PERIOD_TIMES[pi]) ? ` [Wed: ${WED_PERIOD_TIMES[pi]}]` : '';
       const rowLabel = `${label}${timeStr}${wedTimeStr}`;
 
       if (isBreak) {
@@ -656,16 +663,15 @@ export default function TimetableViewer() {
         rows.push([rowLabel, ...row.map((cell, di) => {
           const dName = DAYS[di];
           const dt = dayTimingMap[dName];
-          const isWedCutoff = dName === 'Wed' && pi >= 6;
-          if (isWedCutoff || (dt && dt.maxPeriodIndex !== undefined && pi >= dt.maxPeriodIndex)) {
-            return '(Early Wrap-up 3:30 PM)';
+          if (isDayEarlyCutoff(dt) && pi >= dt.maxPeriodIndex) {
+            return `(Early Wrap-up ${dt.end || ''})`.trim();
           }
           if (viewMode === 'section' && sectionLunchPeriod !== null && pi === sectionLunchPeriod) {
             return isShift1 ? '(Shift 1 Lunch 12:30-13:15)' : '(Shift 2 Lunch 13:15-14:00)';
           }
           if (!cell) return '';
           if (!cell.isFirst) return `(Continued: ${cell.code})`;
-          const durBadge = cell.duration === 2 ? (dName === 'Wed' ? ' [1.5h Lab]' : ' [2h Lab/Sports]') : '';
+          const durBadge = cell.duration === 2 ? ((dName === 'Wed' && hasWedEarlyDismissal) ? ' [1.5h Lab]' : ' [2h Lab/Sports]') : '';
           return `${cell.code}${durBadge} - ${cell.name} [${cell.section}] (${cell.teacher}, ${cell.room})`;
         })]);
       }
@@ -692,14 +698,17 @@ export default function TimetableViewer() {
     doc.text(`SmartSched: ${currentViewTitle}`, 14, 9);
     doc.setFontSize(8.5);
     doc.setFont('helvetica', 'normal');
+    const hoursSummary = hasWedEarlyDismissal
+      ? `Wed ${dayTimingMap['Wed']?.start || '09:30'} - ${dayTimingMap['Wed']?.end || '15:30'} Early Dismissal`
+      : 'Full Day Schedule';
     const metaText = isAdmin
-      ? `Algorithm: ${algorithm.toUpperCase()} | Timings: Mon-Fri 09:30 - 17:30 (Wed 09:30 - 15:30) | Total: ${schedule?.schedule?.assignments?.length || 0} Sessions`
-      : `Timings: Mon-Fri 09:30 - 17:30 (Wed 09:30 - 15:30 Early Dismissal) | Total: ${schedule?.schedule?.assignments?.length || 0} Sessions`;
+      ? `Algorithm: ${algorithm.toUpperCase()} | Timings: ${hoursSummary} | Total: ${schedule?.schedule?.assignments?.length || 0} Sessions`
+      : `Timings: ${hoursSummary} | Total: ${schedule?.schedule?.assignments?.length || 0} Sessions`;
     doc.text(metaText, 14, 16);
 
     const dayHeaders = DAYS.slice(0, numDays).map(d => {
       const dt = dayTimingMap[d];
-      if (d === 'Wed') return 'Wed (45m classes)\n09:30 - 15:30\n(3:30 Dismissal)';
+      if (d === 'Wed' && hasWedEarlyDismissal) return `Wed (45m classes)\n${dt.start} - ${dt.end}\n(Early Dismissal)`;
       return dt ? `${d}\n(${dt.start} - ${dt.end})` : d;
     });
     const head = [['Period / Times', ...dayHeaders]];
@@ -707,23 +716,22 @@ export default function TimetableViewer() {
       const isBreak = periodLabels[pi]?.isBreak;
       const label = periodLabels[pi]?.label || `Period ${pi + 1}`;
       const timeStr = periodLabels[pi]?.timeRange ? `\nStd: ${periodLabels[pi].timeRange}` : '';
-      const wedTimeStr = WED_PERIOD_TIMES[pi] ? `\nWed: ${WED_PERIOD_TIMES[pi]}` : '';
+      const wedTimeStr = (hasWedEarlyDismissal && WED_PERIOD_TIMES[pi]) ? `\nWed: ${WED_PERIOD_TIMES[pi]}` : '';
       const firstCol = `${label}${timeStr}${wedTimeStr}`;
 
       if (isBreak) return [firstCol, ...dayHeaders.map(() => '(Break)')];
       return [firstCol, ...row.map((cell, di) => {
         const dName = DAYS[di];
         const dt = dayTimingMap[dName];
-        const isWedCutoff = dName === 'Wed' && pi >= 6;
-        if (isWedCutoff || (dt && dt.maxPeriodIndex !== undefined && pi >= dt.maxPeriodIndex)) {
-          return 'Early Wrap-Up\n(3:30 PM)';
+        if (isDayEarlyCutoff(dt) && pi >= dt.maxPeriodIndex) {
+          return `Early Wrap-Up\n(${dt.end || 'Early'})`;
         }
         if (viewMode === 'section' && sectionLunchPeriod !== null && pi === sectionLunchPeriod) {
           return isShift1 ? 'Shift 1 Lunch\n(12:30 - 1:15 PM)' : 'Shift 2 Lunch\n(1:15 - 2:00 PM)';
         }
         if (!cell) return '—';
         if (!cell.isFirst) return `↳ ${cell.code} (cont.)`;
-        const durLabel = cell.duration === 2 ? (dName === 'Wed' ? ' [1.5h]' : ' [2h]') : '';
+        const durLabel = cell.duration === 2 ? ((dName === 'Wed' && hasWedEarlyDismissal) ? ' [1.5h]' : ' [2h]') : '';
         return `${cell.code}${durLabel}\n${cell.name}\n${cell.teacher}\n${cell.room}`;
       })];
     });
@@ -787,7 +795,9 @@ export default function TimetableViewer() {
           ? `Department: ${sec.department}   |   Batch: ${sec.name} (${sec.studentCount} Students)   |   Algorithm: ${algorithm.toUpperCase()}`
           : `Department: ${sec.department}   |   Batch: ${sec.name} (${sec.studentCount} Students)`;
         doc.text(subHeader, 14, 16);
-        doc.text('Hours: Mon-Fri 09:30–17:30 (Wed 09:30–15:30 Early Dismissal)', 175, 16);
+        if (hasWedEarlyDismissal) {
+          doc.text(`Hours: Wed ${dayTimingMap['Wed']?.start || '09:30'}–${dayTimingMap['Wed']?.end || '15:30'} Early Dismissal`, 175, 16);
+        }
 
         const secAssignments = allAssignments.filter(a => a.sectionId === sec._id);
         const secGrid = Array.from({ length: maxPeriods }, () => Array.from({ length: numDays }, () => null));
@@ -822,7 +832,7 @@ export default function TimetableViewer() {
 
         const dayHeaders = DAYS.slice(0, numDays).map(d => {
           const dt = dayTimingMap[d];
-          if (d === 'Wed') return 'Wed (45m classes)\n09:30 - 15:30\n(3:30 Dismissal)';
+          if (d === 'Wed' && hasWedEarlyDismissal) return `Wed (45m classes)\n${dt.start} - ${dt.end}\n(Early Dismissal)`;
           return dt ? `${d}\n(${dt.start} - ${dt.end})` : d;
         });
         const head = [['Period / Times', ...dayHeaders]];
@@ -831,7 +841,7 @@ export default function TimetableViewer() {
           const isBreak = periodLabels[pi]?.isBreak;
           const pLabel = periodLabels[pi]?.label || `Period ${pi + 1}`;
           const pTime = periodLabels[pi]?.timeRange ? `\nStd: ${periodLabels[pi].timeRange}` : '';
-          const wedTimeStr = WED_PERIOD_TIMES[pi] ? `\nWed: ${WED_PERIOD_TIMES[pi]}` : '';
+          const wedTimeStr = (hasWedEarlyDismissal && WED_PERIOD_TIMES[pi]) ? `\nWed: ${WED_PERIOD_TIMES[pi]}` : '';
           const firstCol = `${pLabel}${pTime}${wedTimeStr}`;
 
           if (isBreak) return [firstCol, ...dayHeaders.map(() => '(Break)')];
@@ -841,16 +851,15 @@ export default function TimetableViewer() {
             ...row.map((cell, di) => {
               const dName = DAYS[di];
               const dt = dayTimingMap[dName];
-              const isWedCutoff = dName === 'Wed' && pi >= 6;
-              if (isWedCutoff || (dt && dt.maxPeriodIndex !== undefined && pi >= dt.maxPeriodIndex)) {
-                return 'Early Wrap-Up\n(3:30 PM)';
+              if (isDayEarlyCutoff(dt) && pi >= dt.maxPeriodIndex) {
+                return `Early Wrap-Up\n(${dt.end || 'Early'})`;
               }
               if (pi === secLunchSlot) {
                 return secIsShift1 ? 'Shift 1 Lunch\n(12:30 - 1:15 PM)' : 'Shift 2 Lunch\n(1:15 - 2:00 PM)';
               }
               if (!cell) return '—';
               if (!cell.isFirst) return `↳ ${cell.code} (cont.)`;
-              const durBadge = cell.duration === 2 ? (dName === 'Wed' ? ' [1.5h Lab]' : ' [2h]') : '';
+              const durBadge = cell.duration === 2 ? ((dName === 'Wed' && hasWedEarlyDismissal) ? ' [1.5h Lab]' : ' [2h]') : '';
               return `${cell.code}${durBadge}: ${cell.name}\n${cell.teacher}\n${cell.room}`;
             })
           ];
@@ -1126,7 +1135,7 @@ export default function TimetableViewer() {
             </div>
             <p className="text-xs text-slate-500 mt-1">
               {isAdmin
-                ? 'Active operating hours: 09:30 AM – 05:30 PM • Wednesday: 09:30 AM – 03:30 PM early wrap-up.'
+                ? (hasWedEarlyDismissal ? 'Active operating hours: configured per day (Wed early wrap-up enabled).' : 'Active operating hours configured per Schedule Timings.')
                 : 'Enter your academic data in My Data, then generate your conflict-free timetable and pin it to your profile.'}
             </p>
           </div>
@@ -1405,7 +1414,9 @@ export default function TimetableViewer() {
               <span className="flex items-center space-x-1"><span className="w-2.5 h-2.5 rounded bg-sky-200 border border-sky-400"></span><span>Theory (1h)</span></span>
               <span className="flex items-center space-x-1"><span className="w-2.5 h-2.5 rounded bg-amber-200 border border-amber-400"></span><span>Lab (2h)</span></span>
               <span className="flex items-center space-x-1"><span className="w-2.5 h-2.5 rounded bg-emerald-200 border border-emerald-400"></span><span>Sports (2h)</span></span>
-              <span className="flex items-center space-x-1"><span className="w-2.5 h-2.5 rounded bg-slate-200 border border-slate-300"></span><span>Wed Wrap-up (3:30)</span></span>
+              {earlyDismissalDays.length > 0 && (
+                <span className="flex items-center space-x-1"><span className="w-2.5 h-2.5 rounded bg-slate-200 border border-slate-300"></span><span>Early Wrap-up ({earlyDismissalDays.join(', ')})</span></span>
+              )}
             </div>
           </div>
         )}
@@ -1474,7 +1485,7 @@ export default function TimetableViewer() {
               {!isAdmin && activeUserTimetable?.title ? ` — ${activeUserTimetable.title}` : ''}
             </h3>
             <p className="text-[11px] text-slate-500">
-              Showing {filteredAssignments.length} scheduled periods &bull; Timings: 09:30–17:30 (Wed: 09:30–15:30) &bull; Click any cell to move/swap
+              Showing {filteredAssignments.length} scheduled periods &bull; Click any cell to move/swap
             </p>
           </div>
           <div className="flex items-center space-x-2">
@@ -1499,22 +1510,24 @@ export default function TimetableViewer() {
                 <tr>
                   <th className="bg-slate-800 text-white text-xs font-semibold px-3 py-2.5 text-left w-44 border-r border-slate-700">
                     <div>Period Schedule</div>
-                    <div className="text-[10px] text-amber-300 font-normal mt-0.5">Mon-Fri vs Wed (45m)</div>
+                    {hasWedEarlyDismissal && (
+                      <div className="text-[10px] text-amber-300 font-normal mt-0.5">Mon-Fri vs Wed (45m)</div>
+                    )}
                   </th>
                   {DAYS.slice(0, numDays).map((d) => {
                     const dt = dayTimingMap[d];
-                    const isWed = d === 'Wed';
+                    const isEarly = isDayEarlyCutoff(dt);
                     return (
-                      <th key={d} className={`text-white text-xs font-semibold px-3 py-2 text-center border-r border-slate-700 ${isWed ? 'bg-amber-950/90 border-amber-400' : 'bg-slate-800'}`}>
-                        <div className={`font-bold ${isWed ? 'text-amber-300 text-sm' : ''}`}>{d}</div>
+                      <th key={d} className={`text-white text-xs font-semibold px-3 py-2 text-center border-r border-slate-700 ${isEarly ? 'bg-amber-950/90 border-amber-400' : 'bg-slate-800'}`}>
+                        <div className={`font-bold ${isEarly ? 'text-amber-300 text-sm' : ''}`}>{d}</div>
                         {dt && (
-                          <div className={`text-[10px] font-mono mt-0.5 ${isWed ? 'text-amber-200 font-semibold' : 'text-slate-300 font-normal'}`}>
-                            {dt.start} – {dt.end} {isWed ? '(45-min classes)' : ''}
+                          <div className={`text-[10px] font-mono mt-0.5 ${isEarly ? 'text-amber-200 font-semibold' : 'text-slate-300 font-normal'}`}>
+                            {dt.start} – {dt.end} {isEarly && d === 'Wed' ? '(45-min classes)' : ''}
                           </div>
                         )}
-                        {isWed && (
+                        {isEarly && (
                           <span className="inline-block mt-1 px-2 py-0.5 rounded text-[9px] bg-amber-400 text-slate-950 font-extrabold shadow-xs">
-                            3:30 PM Early Dismissal
+                            {dt?.end ? `${dt.end} Early Dismissal` : 'Early Dismissal'}
                           </span>
                         )}
                       </th>
@@ -1534,10 +1547,10 @@ export default function TimetableViewer() {
                         <div className="font-bold text-slate-900">{pLabel}</div>
                         {pTime && (
                           <div className="text-[10px] text-slate-600 font-mono mt-0.5">
-                            <span className="font-semibold text-slate-700">Mon-Fri:</span> {pTime}
+                            {hasWedEarlyDismissal && <span className="font-semibold text-slate-700">Mon-Fri: </span>}{pTime}
                           </div>
                         )}
-                        {WED_PERIOD_TIMES[pi] && (
+                        {hasWedEarlyDismissal && WED_PERIOD_TIMES[pi] && (
                           <div className="text-[9.5px] font-mono mt-1 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-900 font-medium inline-block">
                             <span className="font-bold text-amber-950">Wed (45m):</span> {WED_PERIOD_TIMES[pi]}
                           </div>
@@ -1546,8 +1559,7 @@ export default function TimetableViewer() {
                       {row.map((cell, di) => {
                         const dName = DAYS[di];
                         const dt = dayTimingMap[dName];
-                        const isWedCutoff = dName === 'Wed' && pi >= 6;
-                        const isAfterCutoff = isWedCutoff || (dt && dt.maxPeriodIndex !== undefined && pi >= dt.maxPeriodIndex);
+                        const isAfterCutoff = isDayEarlyCutoff(dt) && pi >= dt.maxPeriodIndex;
                         const isSelected = selectedSlot && selectedSlot.period === pi && selectedSlot.day === di;
                         const isSectionLunch = viewMode === 'section' && sectionLunchPeriod !== null && pi === sectionLunchPeriod;
                         const compat = slotCompatibility?.[pi]?.[di] || null;
@@ -1562,8 +1574,10 @@ export default function TimetableViewer() {
                               <div className="flex flex-col items-center justify-center space-y-1">
                                 <Clock className="w-4 h-4 text-amber-500" />
                                 <span className="text-[10.5px] font-bold text-slate-700">Early Wrap-Up</span>
-                                <span className="text-[9px] text-amber-800 font-mono font-bold bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded">3:30 PM Dismissal</span>
-                                <span className="text-[8px] text-slate-400 font-medium">No classes after 15:30</span>
+                                <span className="text-[9px] text-amber-800 font-mono font-bold bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded">
+                                  {dt?.end ? `${dt.end} Dismissal` : 'Early Dismissal'}
+                                </span>
+                                {dt?.end && <span className="text-[8px] text-slate-400 font-medium">No classes after {dt.end}</span>}
                               </div>
                             </td>
                           );
@@ -1579,7 +1593,7 @@ export default function TimetableViewer() {
                                 <div className="text-[10px] text-amber-700 font-mono mt-0.5 font-semibold">
                                   {isShift1 ? '12:30 – 1:15 PM' : '1:15 – 2:00 PM'}
                                 </div>
-                                {dName === 'Wed' && (
+                                {dName === 'Wed' && hasWedEarlyDismissal && (
                                   <div className="text-[8.5px] text-amber-600 font-medium mt-0.5">
                                     (Wed 45-min Break)
                                   </div>
@@ -1613,7 +1627,7 @@ export default function TimetableViewer() {
                             ) : cell ? (
                               cell.isFirst ? (
                                 <div className="space-y-0.5">
-                                  {dName === 'Wed' && (
+                                  {dName === 'Wed' && hasWedEarlyDismissal && WED_PERIOD_TIMES[pi] && (
                                     <div className="text-[8.5px] font-mono font-bold text-amber-900 bg-amber-100/90 border border-amber-300/80 rounded px-1.5 py-0.2 inline-block mb-0.5">
                                       Wed: {WED_PERIOD_TIMES[pi]}
                                     </div>
@@ -1630,7 +1644,7 @@ export default function TimetableViewer() {
                                       </span>
                                     ) : cell.duration === 2 ? (
                                       <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded shadow-xs ${cell.type === 'Sports' ? 'bg-emerald-200 text-emerald-800' : 'bg-amber-200 text-amber-800'}`}>
-                                        {dName === 'Wed' ? '1.5h (Wed 45m x 2)' : '2 hrs'}
+                                        {(dName === 'Wed' && hasWedEarlyDismissal) ? '1.5h (Wed 45m x 2)' : '2 hrs'}
                                       </span>
                                     ) : null}
                                   </div>

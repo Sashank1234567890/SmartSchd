@@ -173,6 +173,13 @@ export default function TimetableDetailPage() {
   const roomMap = useMemo(() => Object.fromEntries(rooms.map(r => [r._id, r])), [rooms]);
   const subjectMap = useMemo(() => Object.fromEntries(subjects.map(s => [s._id, s])), [subjects]);
   const dayTimingMap = useMemo(() => Object.fromEntries(dayTimings.map(d => [d.day, d])), [dayTimings]);
+  const maxPeriods = periodLabels.length || 9;
+  const isDayEarlyCutoff = (dt) => Boolean(dt && typeof dt.maxPeriodIndex === 'number' && dt.maxPeriodIndex < maxPeriods);
+  const earlyDismissalDays = useMemo(
+    () => DAYS.slice(0, numDays).filter(d => isDayEarlyCutoff(dayTimingMap[d])),
+    [dayTimingMap, numDays, maxPeriods]
+  );
+  const hasWedEarlyDismissal = isDayEarlyCutoff(dayTimingMap['Wed']);
 
   const groupedSections = useMemo(() => {
     const g = {};
@@ -231,7 +238,6 @@ export default function TimetableDetailPage() {
     return selectedRoomId ? assgn.filter(a => a.roomId === selectedRoomId) : assgn;
   }, [timetable, viewMode, selectedSectionId, selectedTeacherId, selectedRoomId]);
 
-  const maxPeriods = periodLabels.length || 9;
   const grid = useMemo(() => {
     const g = Array.from({ length: maxPeriods }, () => Array.from({ length: numDays }, () => null));
     filteredAssignments.forEach(a => {
@@ -524,7 +530,7 @@ export default function TimetableDetailPage() {
   const exportCSV = () => {
     const dayHeaders = DAYS.slice(0, numDays).map(d => {
       const dt = dayTimingMap[d];
-      if (d === 'Wed') return 'Wed (09:30-15:30 [45m Classes])';
+      if (d === 'Wed' && hasWedEarlyDismissal) return `Wed (${dt.start}-${dt.end} [45m Classes])`;
       return dt ? `${d} (${dt.start}-${dt.end})` : d;
     });
     const rows = [['Period & Time', ...dayHeaders]];
@@ -540,8 +546,7 @@ export default function TimetableDetailPage() {
         rows.push([rowLabel, ...row.map((cell, di) => {
           const dName = DAYS[di];
           const dt = dayTimingMap[dName];
-          const isWedCutoff = dName === 'Wed' && pi >= 6;
-          if (isWedCutoff || (dt && dt.maxPeriodIndex !== undefined && pi >= dt.maxPeriodIndex)) return '(Early Wrap-up 3:30 PM)';
+          if (isDayEarlyCutoff(dt) && pi >= dt.maxPeriodIndex) return `(Early Wrap-up ${dt.end || ''})`.trim();
           if (viewMode === 'section' && sectionLunchPeriod !== null && pi === sectionLunchPeriod) {
             return isShift1 ? '(Shift 1 Lunch 12:30-13:15)' : '(Shift 2 Lunch 13:15-14:00)';
           }
@@ -571,11 +576,14 @@ export default function TimetableDetailPage() {
     doc.text(`${timetable?.title || 'SmartSched Timetable'} — ${currentViewTitle}`, 14, 9);
     doc.setFontSize(8.5);
     doc.setFont('helvetica', 'normal');
-    doc.text(`Hours: Mon-Fri 09:30 - 17:30 (Wed 09:30 - 15:30 Early Dismissal) | Total: ${timetable?.assignments?.length || 0} Sessions`, 14, 16);
+    const hoursNote = hasWedEarlyDismissal
+      ? `Wed ${dayTimingMap['Wed']?.start || '09:30'} - ${dayTimingMap['Wed']?.end || '15:30'} Early Dismissal`
+      : 'Full Day Schedule';
+    doc.text(`Hours: ${hoursNote} | Total: ${timetable?.assignments?.length || 0} Sessions`, 14, 16);
 
     const dayHeaders = DAYS.slice(0, numDays).map(d => {
       const dt = dayTimingMap[d];
-      if (d === 'Wed') return 'Wed (45m classes)\n09:30 - 15:30';
+      if (d === 'Wed' && hasWedEarlyDismissal) return `Wed (45m classes)\n${dt.start} - ${dt.end}`;
       return dt ? `${d}\n(${dt.start} - ${dt.end})` : d;
     });
     const head = [['Period / Times', ...dayHeaders]];
@@ -583,14 +591,13 @@ export default function TimetableDetailPage() {
       const isBreak = periodLabels[pi]?.isBreak;
       const label = periodLabels[pi]?.label || `Period ${pi + 1}`;
       const timeStr = periodLabels[pi]?.timeRange ? `\nStd: ${periodLabels[pi].timeRange}` : '';
-      const wedTimeStr = WED_PERIOD_TIMES[pi] ? `\nWed: ${WED_PERIOD_TIMES[pi]}` : '';
+      const wedTimeStr = (hasWedEarlyDismissal && WED_PERIOD_TIMES[pi]) ? `\nWed: ${WED_PERIOD_TIMES[pi]}` : '';
       const firstCol = `${label}${timeStr}${wedTimeStr}`;
       if (isBreak) return [firstCol, ...dayHeaders.map(() => '(Break)')];
       return [firstCol, ...row.map((cell, di) => {
         const dName = DAYS[di];
         const dt = dayTimingMap[dName];
-        const isWedCutoff = dName === 'Wed' && pi >= 6;
-        if (isWedCutoff || (dt && dt.maxPeriodIndex !== undefined && pi >= dt.maxPeriodIndex)) return 'Early Wrap-Up\n(3:30 PM)';
+        if (isDayEarlyCutoff(dt) && pi >= dt.maxPeriodIndex) return `Early Wrap-Up\n(${dt.end || 'Early'})`;
         if (viewMode === 'section' && sectionLunchPeriod !== null && pi === sectionLunchPeriod) {
           return isShift1 ? 'Shift 1 Lunch\n(12:30 - 1:15 PM)' : 'Shift 2 Lunch\n(1:15 - 2:00 PM)';
         }
@@ -654,14 +661,19 @@ export default function TimetableDetailPage() {
 
         const secIsShift1 = sec.name.includes('CSE') || sec.name.includes('CS') || sec.name.includes('IT') || sec.name.includes('AIDS') || (sec.department || '').includes('Computer');
         const secLunchSlot = secIsShift1 ? 3 : 4;
-        const dayHeaders = DAYS.slice(0, numDays).map(d => d === 'Wed' ? 'Wed (45m)\n09:30 - 15:30' : d);
+        const dayHeaders = DAYS.slice(0, numDays).map(d => {
+          const dt = dayTimingMap[d];
+          if (d === 'Wed' && hasWedEarlyDismissal) return `Wed (45m)\n${dt.start} - ${dt.end}`;
+          return d;
+        });
         const body = secGrid.map((row, pi) => {
           const isBreak = periodLabels[pi]?.isBreak;
           const pLabel = periodLabels[pi]?.label || `P${pi + 1}`;
           if (isBreak) return [pLabel, ...dayHeaders.map(() => '(Break)')];
           return [pLabel, ...row.map((cell, di) => {
             const dName = DAYS[di];
-            if (dName === 'Wed' && pi >= 6) return 'Early Wrap-Up';
+            const dt = dayTimingMap[dName];
+            if (isDayEarlyCutoff(dt) && pi >= dt.maxPeriodIndex) return 'Early Wrap-Up';
             if (pi === secLunchSlot) return secIsShift1 ? 'Lunch (12:30-1:15)' : 'Lunch (1:15-2:00)';
             if (!cell) return '—';
             if (!cell.isFirst) return `↳ ${cell.code} (cont.)`;
@@ -999,21 +1011,23 @@ export default function TimetableDetailPage() {
               <tr>
                 <th className="bg-slate-900 text-white text-xs font-bold px-4 py-3 text-left w-44 border-r border-slate-800">
                   <div>Time Slot</div>
-                  <div className="text-[10px] text-slate-400 font-normal mt-0.5">Mon–Fri / Wed (45m)</div>
+                  {hasWedEarlyDismissal && (
+                    <div className="text-[10px] text-slate-400 font-normal mt-0.5">Mon–Fri / Wed (45m)</div>
+                  )}
                 </th>
                 {DAYS.slice(0, numDays).map((d) => {
                   const dt = dayTimingMap[d];
-                  const isWed = d === 'Wed';
+                  const isEarly = isDayEarlyCutoff(dt);
                   const isToday = d === todayShort;
                   return (
                     <th
                       key={d}
                       className={`text-white text-xs font-semibold px-3 py-3 text-center border-r border-slate-800 ${
-                        isWed ? 'bg-amber-950' : isToday ? 'bg-sky-900' : 'bg-slate-900'
+                        isEarly ? 'bg-amber-950' : isToday ? 'bg-sky-900' : 'bg-slate-900'
                       }`}
                     >
                       <div className="flex items-center justify-center space-x-1.5">
-                        <span className={`font-bold text-sm ${isWed ? 'text-amber-300' : 'text-white'}`}>{d}</span>
+                        <span className={`font-bold text-sm ${isEarly ? 'text-amber-300' : 'text-white'}`}>{d}</span>
                         {isToday && (
                           <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-sky-400 text-slate-950 uppercase">
                             Today
@@ -1021,13 +1035,13 @@ export default function TimetableDetailPage() {
                         )}
                       </div>
                       {dt && (
-                        <div className={`text-[10px] font-mono mt-0.5 ${isWed ? 'text-amber-200' : 'text-slate-300'}`}>
+                        <div className={`text-[10px] font-mono mt-0.5 ${isEarly ? 'text-amber-200' : 'text-slate-300'}`}>
                           {dt.start} – {dt.end}
                         </div>
                       )}
-                      {isWed && (
+                      {isEarly && (
                         <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[9px] bg-amber-400 text-slate-950 font-extrabold">
-                          3:30 PM Early Dismissal
+                          {dt?.end ? `${dt.end} Early Dismissal` : 'Early Dismissal'}
                         </span>
                       )}
                     </th>
@@ -1046,7 +1060,7 @@ export default function TimetableDetailPage() {
                     <td className={`text-xs px-4 py-3 border-r border-slate-200 ${isBreak ? 'text-slate-400 italic bg-slate-100' : 'text-slate-700 bg-slate-50/80'}`}>
                       <div className="font-bold text-slate-900">{pLabel}</div>
                       {pTime && <div className="text-[10.5px] text-slate-500 font-mono mt-0.5">{pTime}</div>}
-                      {WED_PERIOD_TIMES[pi] && (
+                      {hasWedEarlyDismissal && WED_PERIOD_TIMES[pi] && (
                         <div className="text-[9.5px] font-mono mt-1 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 inline-block">
                           Wed: {WED_PERIOD_TIMES[pi]}
                         </div>
@@ -1056,8 +1070,7 @@ export default function TimetableDetailPage() {
                     {row.map((cell, di) => {
                       const dName = DAYS[di];
                       const dt = dayTimingMap[dName];
-                      const isWedCutoff = dName === 'Wed' && pi >= 6;
-                      const isAfterCutoff = isWedCutoff || (dt && dt.maxPeriodIndex !== undefined && pi >= dt.maxPeriodIndex);
+                      const isAfterCutoff = isDayEarlyCutoff(dt) && pi >= dt.maxPeriodIndex;
                       const isSelected = selectedSlot && selectedSlot.period === pi && selectedSlot.day === di;
                       const isSectionLunch = viewMode === 'section' && sectionLunchPeriod !== null && pi === sectionLunchPeriod;
                       const dimmed = cell && typeFilter !== 'ALL' && cell.type !== typeFilter;
@@ -1072,7 +1085,9 @@ export default function TimetableDetailPage() {
                           <td key={di} className="border-r border-slate-200 px-2 py-3 text-center align-middle bg-slate-50 text-slate-400 select-none">
                             <div className="flex flex-col items-center justify-center space-y-1 opacity-75">
                               <Clock className="w-3.5 h-3.5 text-amber-500" />
-                              <span className="text-[10px] font-semibold text-slate-500">3:30 PM Wrap-Up</span>
+                              <span className="text-[10px] font-semibold text-slate-500">
+                                {dt?.end ? `${dt.end} Wrap-Up` : 'Early Wrap-Up'}
+                              </span>
                             </div>
                           </td>
                         );
@@ -1139,7 +1154,7 @@ export default function TimetableDetailPage() {
                                     </span>
                                   ) : cell.duration === 2 ? (
                                     <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-white/80 text-slate-700 border border-slate-200">
-                                      {dName === 'Wed' ? '1.5h Lab' : '2 hrs'}
+                                      {(dName === 'Wed' && hasWedEarlyDismissal) ? '1.5h Lab' : '2 hrs'}
                                     </span>
                                   ) : null}
                                 </div>
