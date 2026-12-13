@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import axios from 'axios';
-import { useSearchParams, Link } from 'react-router-dom';
+import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
   Table2, Download, FileText, Loader2, RefreshCw, Eye, Building, User, DoorOpen,
   ArrowLeftRight, CheckCircle2, AlertTriangle, Undo2, History, Clock, Files,
-  Pin, PinOff, Sparkles, Database
+  Pin, PinOff, Sparkles, Database, Users, GraduationCap, BookOpen, ArrowRight
 } from 'lucide-react';
 import { API } from '../../config/api';
 import { useAuth } from '../../context/AuthContext';
@@ -33,6 +33,7 @@ const WED_PERIOD_TIMES = [
 
 export default function TimetableViewer() {
   const { isAdmin } = useAuth();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTimetableId = searchParams.get('id');
 
@@ -171,9 +172,8 @@ export default function TimetableViewer() {
       } else {
         const list = listR.data.data || [];
         setUserTimetables(list);
-        const targetId = requestedTimetableId || (list[0]?._id || null);
-        if (targetId) {
-          await loadUserTimetableById(targetId, s);
+        if (requestedTimetableId) {
+          navigate(`/timetables/${requestedTimetableId}`, { replace: true });
         }
       }
     }).catch(() => {});
@@ -260,8 +260,8 @@ export default function TimetableViewer() {
 
       const listR = await axios.get(`${API}/api/timetables/my`);
       setUserTimetables(listR.data.data || []);
-      setSearchParams({ id: tt.timetableId }, { replace: true });
       setCustomTitle('');
+      navigate(`/timetables/${tt.timetableId}`);
     } catch (err) {
       setError(err.response?.data?.error?.message || err.message);
     } finally {
@@ -797,6 +797,190 @@ export default function TimetableViewer() {
       setExportingAll(false);
     }
   };
+
+  if (!isAdmin) {
+    return (
+      <div className="space-y-6 max-w-5xl mx-auto pb-8">
+        <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start space-x-3.5">
+              <div className="p-3 bg-sky-600 text-white rounded-2xl shadow-xs">
+                <Sparkles className="w-6 h-6" />
+              </div>
+              <div>
+                <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">Generate Timetable</h2>
+                <p className="text-xs text-slate-500 mt-1">
+                  Enter your academic data in My Data, then generate a conflict-free weekly timetable. It will open in its own dedicated page.
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/data"
+              className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition shrink-0 self-start sm:self-auto"
+            >
+              <Database className="w-3.5 h-3.5" />
+              <span>Edit My Data</span>
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex items-center space-x-3">
+              <Users className="w-5 h-5 text-sky-600 shrink-0" />
+              <div>
+                <div className="text-lg font-extrabold text-slate-900">{sections.length}</div>
+                <div className="text-[11px] text-slate-500 font-medium">Sections</div>
+              </div>
+            </div>
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex items-center space-x-3">
+              <Building className="w-5 h-5 text-emerald-600 shrink-0" />
+              <div>
+                <div className="text-lg font-extrabold text-slate-900">{rooms.length}</div>
+                <div className="text-[11px] text-slate-500 font-medium">Rooms & Labs</div>
+              </div>
+            </div>
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex items-center space-x-3">
+              <GraduationCap className="w-5 h-5 text-purple-600 shrink-0" />
+              <div>
+                <div className="text-lg font-extrabold text-slate-900">{teachers.length}</div>
+                <div className="text-[11px] text-slate-500 font-medium">Faculty</div>
+              </div>
+            </div>
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex items-center space-x-3">
+              <BookOpen className="w-5 h-5 text-amber-600 shrink-0" />
+              <div>
+                <div className="text-lg font-extrabold text-slate-900">{subjects.length}</div>
+                <div className="text-[11px] text-slate-500 font-medium">Subjects</div>
+              </div>
+            </div>
+          </div>
+
+          {sections.length === 0 ? (
+            <div className="p-5 bg-sky-50 border border-sky-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="text-xs text-sky-900">
+                <p className="font-bold text-sm">Your workspace has no academic data yet.</p>
+                <p className="text-sky-700 mt-0.5">
+                  Add your sections, rooms, teachers, and subjects (or load a sample dataset) to generate your timetable.
+                </p>
+              </div>
+              <Link
+                to="/data"
+                className="inline-flex items-center justify-center space-x-1.5 px-4 py-2.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-xl shrink-0"
+              >
+                <span>Go to My Data</span>
+                <ArrowRight className="w-4 h-4" />
+              </Link>
+            </div>
+          ) : (
+            <div className="pt-4 border-t border-slate-100 grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+              <div className="md:col-span-4">
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">Target Sections</label>
+                <select
+                  value={targetScope}
+                  onChange={e => setTargetScope(e.target.value)}
+                  disabled={loading}
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-xs font-semibold text-slate-800 bg-white focus:outline-hidden focus:ring-2 focus:ring-sky-500"
+                >
+                  <option value="ALL">All Sections ({sections.length})</option>
+                  {Object.entries(groupedWorkspaceSections).map(([dept, secs]) => (
+                    <optgroup key={dept} label={`── ${dept} ──`}>
+                      {secs.map(s => <option key={s._id} value={s._id}>{s.name} ({s.department})</option>)}
+                    </optgroup>
+                  ))}
+                </select>
+              </div>
+
+              <div className="md:col-span-5">
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">Timetable Title (Optional)</label>
+                <input
+                  type="text"
+                  value={customTitle}
+                  onChange={e => setCustomTitle(e.target.value)}
+                  disabled={loading}
+                  placeholder="e.g. Semester 3 Schedule"
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-xs text-slate-800 bg-white focus:outline-hidden focus:ring-2 focus:ring-sky-500"
+                />
+              </div>
+
+              <div className="md:col-span-3">
+                <button
+                  onClick={handleUserGenerate}
+                  disabled={loading || sections.length === 0}
+                  className="w-full flex items-center justify-center space-x-2 bg-sky-600 hover:bg-sky-700 disabled:bg-slate-400 text-white text-xs font-bold py-2.5 px-4 rounded-xl transition shadow-sm cursor-pointer"
+                >
+                  {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                  <span>{loading ? 'Generating...' : 'Generate Timetable'}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {error && (
+            <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-start space-x-2">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {loading && (
+            <div className="p-8 bg-sky-50/70 border border-sky-200 rounded-xl text-center space-y-2">
+              <Loader2 className="w-8 h-8 text-sky-600 mx-auto animate-spin" />
+              <p className="text-sm font-bold text-slate-800">Generating Your Optimal Timetable...</p>
+              <p className="text-xs text-slate-500">
+                Resolving conflicts across {sections.length} sections, {rooms.length} rooms, and {teachers.length} faculty members. Opening timetable view automatically...
+              </p>
+            </div>
+          )}
+        </div>
+
+        {userTimetables.length > 0 && (
+          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+              <div className="flex items-center space-x-2">
+                <History className="w-4 h-4 text-sky-600" />
+                <h3 className="text-sm font-bold text-slate-900">Your Generated & Pinned Timetables</h3>
+              </div>
+              <Link to="/profile" className="text-xs font-semibold text-sky-600 hover:underline">
+                Manage in Profile →
+              </Link>
+            </div>
+            <div className="divide-y divide-slate-100">
+              {userTimetables.map((item) => (
+                <div key={item._id} className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 transition">
+                  <div className="space-y-1">
+                    <div className="flex items-center space-x-2">
+                      <span className="text-sm font-bold text-slate-900">{item.title}</span>
+                      {item.isPinned && (
+                        <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                          <Pin className="w-2.5 h-2.5" />
+                          <span>Pinned</span>
+                        </span>
+                      )}
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        item.validationStatus === 'VALID_COMPLETE' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
+                      }`}>
+                        {item.validationStatus === 'VALID_COMPLETE' ? '0 Conflicts' : item.validationStatus}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500">
+                      {item.summary?.totalSections || 0} sections &bull; {item.summary?.scheduledCount || 0} / {item.summary?.totalSessions || 0} sessions &bull; {new Date(item.createdAt).toLocaleString()}
+                    </p>
+                  </div>
+
+                  <button
+                    onClick={() => navigate(`/timetables/${item._id}`)}
+                    className="inline-flex items-center justify-center space-x-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition shrink-0 cursor-pointer"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>Open Timetable</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">

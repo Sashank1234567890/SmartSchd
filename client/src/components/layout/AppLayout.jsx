@@ -14,7 +14,8 @@ import {
   X,
   UserCircle,
   LogOut,
-  Pin
+  Pin,
+  Sparkles
 } from 'lucide-react';
 import { getApiBaseUrl, setApiBaseUrl } from '../../config/api';
 import { useAuth } from '../../context/AuthContext';
@@ -30,7 +31,7 @@ const ADMIN_NAV_ITEMS = [
 ];
 
 const USER_NAV_ITEMS = [
-  { to: '/timetables', label: 'Timetable Studio', icon: Table },
+  { to: '/timetables', label: 'Generate Timetable', icon: Sparkles },
   { to: '/data', label: 'My Data', icon: Database },
   { to: '/settings', label: 'Schedule Timings', icon: Calendar },
   { to: '/profile', label: 'Profile & Pinned', icon: Pin }
