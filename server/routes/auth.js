@@ -13,7 +13,7 @@ function sanitizeUser(u) {
     email: u.email,
     role: u.role,
     department: u.department || '',
-    institution: u.institution || 'NIT Delhi',
+    institution: u.institution || '',
     createdAt: u.createdAt
   };
 }
@@ -62,7 +62,7 @@ router.post('/register', async (req, res, next) => {
       passwordHash: hashPassword(password),
       role: 'user',
       department: department ? String(department).trim() : '',
-      institution: institution ? String(institution).trim() : 'NIT Delhi'
+      institution: institution ? String(institution).trim() : ''
     });
 
     const token = signToken({ userId: user._id.toString(), role: user.role, email: user.email });

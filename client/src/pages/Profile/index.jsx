@@ -37,7 +37,7 @@ export default function ProfilePage() {
   const [profileForm, setProfileForm] = useState({
     name: user?.name || '',
     department: user?.department || '',
-    institution: user?.institution || 'NIT Delhi',
+    institution: user?.institution || '',
     currentPassword: '',
     newPassword: ''
   });
@@ -212,7 +212,7 @@ export default function ProfilePage() {
                 setProfileForm({
                   name: user?.name || '',
                   department: user?.department || '',
-                  institution: user?.institution || 'NIT Delhi',
+                  institution: user?.institution || '',
                   currentPassword: '',
                   newPassword: ''
                 });

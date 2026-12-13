@@ -23,7 +23,7 @@ async function ensureAuthSetup() {
           passwordHash: hashPassword(adminPassword),
           role: 'admin',
           department: 'Administration',
-          institution: 'NIT Delhi'
+          institution: ''
         });
         console.log(`Seeded default admin account: ${adminEmail}`);
       }

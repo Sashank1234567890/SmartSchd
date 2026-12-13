@@ -98,7 +98,7 @@ export default function Dashboard() {
       <div className="bg-gradient-to-r from-sky-700 to-sky-900 rounded-2xl p-6 sm:p-8 text-white shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-500/30 text-sky-100 border border-sky-400/30 mb-2">
-            DAA Semester Project &bull; NIT Delhi &bull; CSBB 202
+            Admin Console &bull; SmartSched
           </span>
           <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight">SmartSched Timetable Engine</h2>
           <p className="text-sm text-sky-100/80 mt-1 max-w-xl">

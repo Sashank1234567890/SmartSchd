@@ -31,7 +31,7 @@ const userSchema = new mongoose.Schema({
   institution: {
     type: String,
     trim: true,
-    default: 'NIT Delhi'
+    default: ''
   }
 }, {
   timestamps: true

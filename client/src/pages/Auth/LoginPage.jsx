@@ -13,13 +13,9 @@ import {
   Loader2,
   CheckCircle2,
   Pin,
-  Shield,
-  Globe,
-  X,
-  Check
+  Shield
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { getApiBaseUrl, setApiBaseUrl } from '../../config/api';
 
 export default function LoginPage() {
   const { login, register } = useAuth();
@@ -31,15 +27,10 @@ export default function LoginPage() {
     email: '',
     password: '',
     department: '',
-    institution: 'NIT Delhi'
+    institution: ''
   });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
-
-  // Backend API config modal (for Vercel deployments)
-  const [showApiModal, setShowApiModal] = useState(false);
-  const [apiInput, setApiInput] = useState(getApiBaseUrl());
-  const [apiSaved, setApiSaved] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -61,17 +52,6 @@ export default function LoginPage() {
     }
   };
 
-  const handleSaveApi = (e) => {
-    e.preventDefault();
-    setApiBaseUrl(apiInput);
-    setApiSaved(true);
-    setTimeout(() => {
-      setApiSaved(false);
-      setShowApiModal(false);
-      window.location.reload();
-    }, 500);
-  };
-
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-center py-10 px-4 sm:px-6 lg:px-8">
       <div className="max-w-5xl w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
@@ -83,7 +63,7 @@ export default function LoginPage() {
             </div>
             <div>
               <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">SmartSched</h1>
-              <p className="text-xs font-medium text-slate-500">Smart College Timetable Generator &bull; NIT Delhi</p>
+              <p className="text-xs font-medium text-slate-500">Smart College Timetable Generator</p>
             </div>
           </div>
 
@@ -127,18 +107,6 @@ export default function LoginPage() {
               </div>
             </div>
           </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              setApiInput(getApiBaseUrl());
-              setShowApiModal(true);
-            }}
-            className="inline-flex items-center space-x-1.5 text-[11px] text-slate-500 hover:text-sky-700 font-mono bg-white border border-slate-200 px-3 py-1.5 rounded-lg transition cursor-pointer"
-          >
-            <Globe className="w-3.5 h-3.5 text-sky-600" />
-            <span>API: {getApiBaseUrl().replace(/^https?:\/\//, '')}</span>
-          </button>
         </div>
 
         {/* Right: Auth Card */}
@@ -201,7 +169,7 @@ export default function LoginPage() {
                       required
                       value={form.name}
                       onChange={(e) => setForm({ ...form, name: e.target.value })}
-                      placeholder="e.g. Sashank"
+                      placeholder="Your full name"
                       className="w-full pl-9 pr-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500"
                     />
                   </div>
@@ -255,14 +223,14 @@ export default function LoginPage() {
                     </div>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Institution</label>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Institution (Optional)</label>
                     <div className="relative">
                       <Building2 className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
                       <input
                         type="text"
                         value={form.institution}
                         onChange={(e) => setForm({ ...form, institution: e.target.value })}
-                        placeholder="NIT Delhi"
+                        placeholder="College / University"
                         className="w-full pl-9 pr-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500"
                       />
                     </div>
@@ -291,59 +259,6 @@ export default function LoginPage() {
           </div>
         </div>
       </div>
-
-      {/* Backend API URL Modal */}
-      {showApiModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl shadow-xl max-w-md w-full border border-slate-200 overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-              <div className="flex items-center space-x-2">
-                <Globe className="w-4 h-4 text-sky-600" />
-                <h3 className="text-sm font-bold text-slate-900">Backend API Configuration</h3>
-              </div>
-              <button onClick={() => setShowApiModal(false)} className="text-slate-400 hover:text-slate-600 p-1 rounded-lg">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <form onSubmit={handleSaveApi} className="p-5 space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Backend Server URL</label>
-                <input
-                  type="text"
-                  value={apiInput}
-                  onChange={(e) => setApiInput(e.target.value)}
-                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-                />
-                <div className="flex items-center space-x-2 mt-2">
-                  <button
-                    type="button"
-                    onClick={() => setApiInput('http://localhost:3001')}
-                    className="px-2 py-0.5 rounded text-[10.5px] font-mono bg-slate-100 text-slate-700 border border-slate-200"
-                  >
-                    localhost:3001
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setApiInput('https://smartschd-server.vercel.app')}
-                    className="px-2 py-0.5 rounded text-[10.5px] font-mono bg-sky-50 text-sky-700 border border-sky-200"
-                  >
-                    Vercel Backend
-                  </button>
-                </div>
-              </div>
-              <div className="flex justify-end space-x-2">
-                <button type="button" onClick={() => setShowApiModal(false)} className="px-3 py-1.5 text-xs text-slate-600 rounded-lg">
-                  Cancel
-                </button>
-                <button type="submit" className="px-4 py-1.5 text-xs font-bold text-white bg-sky-600 rounded-lg flex items-center space-x-1">
-                  {apiSaved ? <Check className="w-3.5 h-3.5" /> : null}
-                  <span>{apiSaved ? 'Saved' : 'Save & Apply'}</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
