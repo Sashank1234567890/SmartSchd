@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { validatePreflight } = require('../services/preflightValidator');
 const { runEngine, verifyBinaryExists } = require('../services/engineRunner');
+const { analyzeScheduleConflicts } = require('../services/conflictAnalyzer');
 const Settings = require('../models/Settings');
 const Section = require('../models/Section');
 const Teacher = require('../models/Teacher');
@@ -55,10 +56,27 @@ router.post('/schedule', async (req, res, next) => {
     }
 
     const validationResult = await runEngine('validator', validatorInput);
+    const conflicts = analyzeScheduleConflicts({
+      assignments,
+      sections,
+      teachers,
+      rooms,
+      subjects: sanitizedSubjects,
+      settings
+    });
+
+    const effectiveStatus = conflicts.length > 0
+      ? 'INVALID'
+      : validationResult.validationStatus;
 
     return res.json({
       success: true,
-      data: validationResult,
+      data: {
+        ...validationResult,
+        validationStatus: effectiveStatus,
+        hardViolationsCount: Math.max(validationResult.hardViolationsCount || 0, conflicts.length),
+        conflicts
+      },
       error: null
     });
   } catch (err) {

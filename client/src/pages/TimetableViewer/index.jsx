@@ -10,6 +10,8 @@ import {
 } from 'lucide-react';
 import { API } from '../../config/api';
 import { useAuth } from '../../context/AuthContext';
+import { simulateMoveConflicts, buildSwappedAssignments } from '../../utils/conflictChecker';
+import ConflictInspectorBanner from '../../components/ConflictInspectorBanner';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const ALGS = [
@@ -428,6 +430,51 @@ export default function TimetableViewer() {
     return g;
   }, [filteredAssignments, maxPeriods, numDays, subjectMap, teacherMap, roomMap, sectionMap]);
 
+  const slotCompatibility = useMemo(() => {
+    if (!selectedSlot || !schedule?.schedule?.assignments) return null;
+    const matrix = Array.from({ length: maxPeriods }, () => Array.from({ length: numDays }, () => null));
+    for (let pi = 0; pi < maxPeriods; pi++) {
+      if (periodLabels[pi]?.isBreak) continue;
+      for (let di = 0; di < numDays; di++) {
+        if (selectedSlot.period === pi && selectedSlot.day === di) continue;
+        const cell = grid[pi]?.[di];
+        if (cell && !cell.isFirst) continue;
+        matrix[pi][di] = simulateMoveConflicts({
+          allAssignments: schedule.schedule.assignments,
+          sourceAssignment: selectedSlot.assignment,
+          sourceDay: selectedSlot.day,
+          sourcePeriod: selectedSlot.period,
+          targetAssignment: cell?.rawAssignment || null,
+          targetDay: di,
+          targetPeriod: pi,
+          sectionMap,
+          teacherMap,
+          roomMap,
+          subjectMap,
+          periodLabels,
+          dayTimings,
+          numDays
+        });
+      }
+    }
+    return matrix;
+  }, [selectedSlot, schedule?.schedule?.assignments, grid, maxPeriods, numDays, periodLabels, sectionMap, teacherMap, roomMap, subjectMap, dayTimings]);
+
+  const handleInspectEntity = (entityType, entityId) => {
+    if (!entityId) return;
+    setSelectedSlot(null);
+    if (entityType === 'teacher') {
+      setViewMode('teacher');
+      setSelectedTeacherId(entityId);
+    } else if (entityType === 'room') {
+      setViewMode('room');
+      setSelectedRoomId(entityId);
+    } else if (entityType === 'section') {
+      setViewMode('section');
+      setSelectedBranchId(entityId);
+    }
+  };
+
   const handleCellClick = async (pi, di, cell, isAfterCutoff) => {
     if (isAfterCutoff) return;
     const isBreak = periodLabels[pi]?.isBreak;
@@ -463,15 +510,32 @@ export default function TimetableViewer() {
       const sourceAssignment = selectedSlot.assignment;
       const targetCell = cell;
 
-      const newAssignments = currentAssignments.map(a => {
-        if (a === sourceAssignment || (a.sectionId === sourceAssignment.sectionId && a.subjectId === sourceAssignment.subjectId && a.day === sourceAssignment.day && (a.startPeriod === sourceAssignment.startPeriod || a.period === sourceAssignment.period))) {
-          return { ...a, day: di, startPeriod: pi, period: pi };
-        }
-        if (targetCell?.rawAssignment && (a === targetCell.rawAssignment || (a.sectionId === targetCell.rawAssignment.sectionId && a.subjectId === targetCell.rawAssignment.subjectId && a.day === targetCell.rawAssignment.day && (a.startPeriod === targetCell.rawAssignment.startPeriod || a.period === targetCell.rawAssignment.period)))) {
-          return { ...a, day: selectedSlot.day, startPeriod: selectedSlot.period, period: selectedSlot.period };
-        }
-        return a;
+      const localCheck = simulateMoveConflicts({
+        allAssignments: currentAssignments,
+        sourceAssignment,
+        sourceDay: selectedSlot.day,
+        sourcePeriod: selectedSlot.period,
+        targetAssignment: targetCell?.rawAssignment || null,
+        targetDay: di,
+        targetPeriod: pi,
+        sectionMap,
+        teacherMap,
+        roomMap,
+        subjectMap,
+        periodLabels,
+        dayTimings,
+        numDays
       });
+
+      const newAssignments = buildSwappedAssignments(
+        currentAssignments,
+        sourceAssignment,
+        selectedSlot.day,
+        selectedSlot.period,
+        targetCell?.rawAssignment || null,
+        di,
+        pi
+      );
 
       const valRes = await axios.post(`${API}/api/validate/schedule`, {
         assignments: newAssignments,
@@ -480,7 +544,10 @@ export default function TimetableViewer() {
       });
 
       const valData = valRes.data.data;
-      if (valData.validationStatus === 'VALID_COMPLETE' || valData.validationStatus === 'VALID_PARTIAL' || valData.violations?.length === 0) {
+      const serverConflicts = valData.conflicts || [];
+      const combinedConflicts = serverConflicts.length > 0 ? serverConflicts : localCheck.conflicts;
+
+      if ((valData.validationStatus === 'VALID_COMPLETE' || valData.validationStatus === 'VALID_PARTIAL') && (valData.violations?.length || 0) === 0 && combinedConflicts.length === 0) {
         setSchedule(prev => ({
           ...prev,
           schedule: { ...prev.schedule, assignments: newAssignments },
@@ -498,10 +565,23 @@ export default function TimetableViewer() {
           message: 'Move successful! Schedule verified with zero conflicts.'
         });
       } else {
-        const firstViol = valData.violations[0];
+        const firstViol = valData.violations?.[0];
+        const fallbackMsg = firstViol?.message || firstViol?.description || 'Hard constraint conflict detected.';
         setSwapAlert({
           type: 'error',
-          message: `Conflict detected: ${firstViol.message}. Move rejected.`
+          message: combinedConflicts[0]?.message || fallbackMsg,
+          conflicts: combinedConflicts.length > 0
+            ? combinedConflicts
+            : (valData.violations || []).map(v => ({
+                rule: v.rule || v.constraintCode || 'CONFLICT',
+                category: 'Constraint Violation',
+                title: v.message || v.description || 'Schedule conflict',
+                message: v.message || v.description || 'This move violates a scheduling constraint.',
+                day: v.day,
+                dayName: v.day >= 0 ? (DAYS[v.day] || '') : '',
+                period: v.period,
+                periodLabel: v.period >= 0 ? (periodLabels[v.period]?.label || `P${v.period + 1}`) : ''
+              }))
         });
       }
     } catch (err) {
@@ -1324,36 +1404,14 @@ export default function TimetableViewer() {
         </div>
       )}
 
-      {/* Interactive Swap / Pin Alert Banner */}
-      {swapAlert && (
-        <div className={`p-3.5 rounded-xl border text-xs flex items-center justify-between ${
-          swapAlert.type === 'success' ? 'bg-emerald-50 border-emerald-200 text-emerald-800' :
-          swapAlert.type === 'error' ? 'bg-rose-50 border-rose-200 text-rose-800' :
-          'bg-sky-50 border-sky-200 text-sky-800'
-        }`}>
-          <div className="flex items-center space-x-2">
-            {swapAlert.type === 'success' && <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />}
-            {swapAlert.type === 'error' && <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />}
-            {swapAlert.type === 'info' && <ArrowLeftRight className="w-4 h-4 text-sky-600 shrink-0" />}
-            <span className="font-medium">{swapAlert.message}</span>
-          </div>
-          <div className="flex items-center space-x-3">
-            {!isAdmin && activeUserTimetable?.isPinned && swapAlert.type === 'success' && (
-              <Link to="/profile" className="text-xs font-bold underline text-emerald-800">
-                View in Profile →
-              </Link>
-            )}
-            {selectedSlot && (
-              <button
-                onClick={() => { setSelectedSlot(null); setSwapAlert(null); }}
-                className="text-xs underline font-semibold cursor-pointer hover:opacity-75"
-              >
-                Cancel Selection
-              </button>
-            )}
-          </div>
-        </div>
-      )}
+      {/* Interactive Swap & Conflict Inspector Banner */}
+      <ConflictInspectorBanner
+        swapAlert={swapAlert}
+        selectedSlot={selectedSlot}
+        onCancelSelection={() => { setSelectedSlot(null); setSwapAlert(null); }}
+        onClearAlert={() => setSwapAlert(null)}
+        onInspectEntity={handleInspectEntity}
+      />
 
       {error && (
         <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-xs text-red-700">{error}</div>
@@ -1444,6 +1502,11 @@ export default function TimetableViewer() {
                         const isAfterCutoff = isWedCutoff || (dt && dt.maxPeriodIndex !== undefined && pi >= dt.maxPeriodIndex);
                         const isSelected = selectedSlot && selectedSlot.period === pi && selectedSlot.day === di;
                         const isSectionLunch = viewMode === 'section' && sectionLunchPeriod !== null && pi === sectionLunchPeriod;
+                        const compat = slotCompatibility?.[pi]?.[di] || null;
+                        const isConflictHighlight = Boolean(
+                          swapAlert?.type === 'error' &&
+                          swapAlert?.conflicts?.some(c => c.day === di && c.period === pi)
+                        );
 
                         if (isAfterCutoff) {
                           return (
@@ -1481,10 +1544,14 @@ export default function TimetableViewer() {
                         return (
                           <td
                             key={di}
+                            title={compat && !compat.valid ? compat.conflicts[0]?.message : undefined}
                             onClick={() => handleCellClick(pi, di, cell, isAfterCutoff)}
                             className={`border-r border-slate-200 px-2 py-2 text-center align-top min-w-[135px] transition cursor-pointer select-none ${
                               isBreak ? 'bg-slate-100 cursor-not-allowed' :
                               isSelected ? 'bg-sky-200/90 ring-2 ring-sky-600 ring-inset shadow-inner' :
+                              isConflictHighlight ? 'bg-rose-50 ring-2 ring-rose-500 ring-inset' :
+                              compat && compat.valid ? 'bg-emerald-50/50 ring-1 ring-emerald-300/70 ring-inset hover:bg-emerald-50' :
+                              compat && !compat.valid ? 'bg-rose-50/30 hover:bg-rose-50/60' :
                               cell?.type === 'Sports' ? 'bg-emerald-50/70 border-l-2 border-l-emerald-400 hover:bg-emerald-100/70' :
                               cell?.type === 'Lab' ? 'bg-amber-50/70 border-l-2 border-l-amber-400 hover:bg-amber-100/70' :
                               cell ? 'bg-sky-50/70 border-l-2 border-l-sky-400 hover:bg-sky-100/70' :
@@ -1503,13 +1570,21 @@ export default function TimetableViewer() {
                                       Wed: {WED_PERIOD_TIMES[pi]}
                                     </div>
                                   )}
-                                  <div className="flex items-center justify-between">
+                                  <div className="flex items-center justify-between gap-1">
                                     <span className="text-xs font-bold text-slate-900">{cell.code}</span>
-                                    {cell.duration === 2 && (
+                                    {compat ? (
+                                      <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded ${
+                                        compat.valid
+                                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                          : 'bg-rose-100 text-rose-800 border border-rose-300'
+                                      }`}>
+                                        {compat.valid ? '⇄ OK' : `⚠ ${compat.shortTag}`}
+                                      </span>
+                                    ) : cell.duration === 2 ? (
                                       <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded shadow-xs ${cell.type === 'Sports' ? 'bg-emerald-200 text-emerald-800' : 'bg-amber-200 text-amber-800'}`}>
                                         {dName === 'Wed' ? '1.5h (Wed 45m x 2)' : '2 hrs'}
                                       </span>
-                                    )}
+                                    ) : null}
                                   </div>
                                   <div className="text-[11px] font-medium text-slate-700 leading-tight">{cell.name}</div>
                                   {viewMode !== 'section' && (
@@ -1524,8 +1599,20 @@ export default function TimetableViewer() {
                                 </div>
                               )
                             ) : (
-                              <div className="py-3 text-[10px] text-slate-300 hover:text-sky-500">
-                                {selectedSlot ? '+ Place here' : '—'}
+                              <div className="py-3 text-[10px] font-medium">
+                                {compat ? (
+                                  compat.valid ? (
+                                    <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[9.5px] font-bold">
+                                      ✓ Free
+                                    </span>
+                                  ) : (
+                                    <span className="inline-block px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[9.5px] font-bold">
+                                      ⚠ {compat.shortTag}
+                                    </span>
+                                  )
+                                ) : (
+                                  <span className="text-slate-300">—</span>
+                                )}
                               </div>
                             )}
                           </td>

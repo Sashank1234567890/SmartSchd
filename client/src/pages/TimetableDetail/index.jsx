@@ -32,6 +32,8 @@ import {
   Utensils
 } from 'lucide-react';
 import { API } from '../../config/api';
+import { simulateMoveConflicts, buildSwappedAssignments } from '../../utils/conflictChecker';
+import ConflictInspectorBanner from '../../components/ConflictInspectorBanner';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const WED_PERIOD_TIMES = [
@@ -314,6 +316,52 @@ export default function TimetableDetailPage() {
     };
   }, [filteredAssignments, subjectMap, teacherMap, roomMap, sectionMap]);
 
+  // Proactive slot compatibility matrix when a class cell is selected
+  const slotCompatibility = useMemo(() => {
+    if (!selectedSlot || !timetable?.assignments) return null;
+    const matrix = Array.from({ length: maxPeriods }, () => Array.from({ length: numDays }, () => null));
+    for (let pi = 0; pi < maxPeriods; pi++) {
+      if (periodLabels[pi]?.isBreak) continue;
+      for (let di = 0; di < numDays; di++) {
+        if (selectedSlot.period === pi && selectedSlot.day === di) continue;
+        const cell = grid[pi]?.[di];
+        if (cell && !cell.isFirst) continue;
+        matrix[pi][di] = simulateMoveConflicts({
+          allAssignments: timetable.assignments,
+          sourceAssignment: selectedSlot.assignment,
+          sourceDay: selectedSlot.day,
+          sourcePeriod: selectedSlot.period,
+          targetAssignment: cell?.rawAssignment || null,
+          targetDay: di,
+          targetPeriod: pi,
+          sectionMap,
+          teacherMap,
+          roomMap,
+          subjectMap,
+          periodLabels,
+          dayTimings,
+          numDays
+        });
+      }
+    }
+    return matrix;
+  }, [selectedSlot, timetable?.assignments, grid, maxPeriods, numDays, periodLabels, sectionMap, teacherMap, roomMap, subjectMap, dayTimings]);
+
+  const handleInspectEntity = (entityType, entityId) => {
+    if (!entityId) return;
+    setSelectedSlot(null);
+    if (entityType === 'teacher') {
+      setViewMode('teacher');
+      setSelectedTeacherId(entityId);
+    } else if (entityType === 'room') {
+      setViewMode('room');
+      setSelectedRoomId(entityId);
+    } else if (entityType === 'section') {
+      setViewMode('section');
+      setSelectedSectionId(entityId);
+    }
+  };
+
   // Toggle Pin
   const handleTogglePin = async () => {
     if (!timetable) return;
@@ -377,15 +425,32 @@ export default function TimetableDetailPage() {
       const sourceAssignment = selectedSlot.assignment;
       const targetCell = cell;
 
-      const newAssignments = currentAssignments.map(a => {
-        if (a === sourceAssignment || (a.sectionId === sourceAssignment.sectionId && a.subjectId === sourceAssignment.subjectId && a.day === sourceAssignment.day && (a.startPeriod === sourceAssignment.startPeriod || a.period === sourceAssignment.period))) {
-          return { ...a, day: di, startPeriod: pi, period: pi };
-        }
-        if (targetCell?.rawAssignment && (a === targetCell.rawAssignment || (a.sectionId === targetCell.rawAssignment.sectionId && a.subjectId === targetCell.rawAssignment.subjectId && a.day === targetCell.rawAssignment.day && (a.startPeriod === targetCell.rawAssignment.startPeriod || a.period === targetCell.rawAssignment.period)))) {
-          return { ...a, day: selectedSlot.day, startPeriod: selectedSlot.period, period: selectedSlot.period };
-        }
-        return a;
+      const localCheck = simulateMoveConflicts({
+        allAssignments: currentAssignments,
+        sourceAssignment,
+        sourceDay: selectedSlot.day,
+        sourcePeriod: selectedSlot.period,
+        targetAssignment: targetCell?.rawAssignment || null,
+        targetDay: di,
+        targetPeriod: pi,
+        sectionMap,
+        teacherMap,
+        roomMap,
+        subjectMap,
+        periodLabels,
+        dayTimings,
+        numDays
       });
+
+      const newAssignments = buildSwappedAssignments(
+        currentAssignments,
+        sourceAssignment,
+        selectedSlot.day,
+        selectedSlot.period,
+        targetCell?.rawAssignment || null,
+        di,
+        pi
+      );
 
       const valRes = await axios.post(`${API}/api/validate/schedule`, {
         assignments: newAssignments,
@@ -394,7 +459,10 @@ export default function TimetableDetailPage() {
       });
 
       const valData = valRes.data.data;
-      if (valData.validationStatus === 'VALID_COMPLETE' || valData.validationStatus === 'VALID_PARTIAL' || valData.violations?.length === 0) {
+      const serverConflicts = valData.conflicts || [];
+      const combinedConflicts = serverConflicts.length > 0 ? serverConflicts : localCheck.conflicts;
+
+      if ((valData.validationStatus === 'VALID_COMPLETE' || valData.validationStatus === 'VALID_PARTIAL') && (valData.violations?.length || 0) === 0 && combinedConflicts.length === 0) {
         await axios.patch(`${API}/api/timetables/my/${timetable._id}`, {
           assignments: newAssignments,
           validationStatus: valData.validationStatus
@@ -410,9 +478,22 @@ export default function TimetableDetailPage() {
           message: 'Schedule updated and saved with zero conflicts.'
         });
       } else {
+        const fallbackMsg = valData.violations?.[0]?.message || valData.violations?.[0]?.description || 'Hard constraint conflict detected.';
         setSwapAlert({
           type: 'error',
-          message: `Conflict detected: ${valData.violations[0].message}. Move cancelled.`
+          message: combinedConflicts[0]?.message || fallbackMsg,
+          conflicts: combinedConflicts.length > 0
+            ? combinedConflicts
+            : (valData.violations || []).map(v => ({
+                rule: v.rule || v.constraintCode || 'CONFLICT',
+                category: 'Constraint Violation',
+                title: v.message || v.description || 'Schedule conflict',
+                message: v.message || v.description || 'This move violates a scheduling constraint.',
+                day: v.day,
+                dayName: v.day >= 0 ? (DAYS[v.day] || '') : '',
+                period: v.period,
+                periodLabel: v.period >= 0 ? (periodLabels[v.period]?.label || `P${v.period + 1}`) : ''
+              }))
         });
       }
     } catch (err) {
@@ -904,26 +985,14 @@ export default function TimetableDetailPage() {
         </div>
       </div>
 
-      {/* Swap Feedback Banner */}
-      {swapAlert && (
-        <div className={`p-3.5 rounded-xl border text-xs flex items-center justify-between ${
-          swapAlert.type === 'success' ? 'bg-emerald-50 border-emerald-200 text-emerald-800' :
-          swapAlert.type === 'error' ? 'bg-rose-50 border-rose-200 text-rose-800' :
-          'bg-sky-50 border-sky-200 text-sky-800'
-        }`}>
-          <div className="flex items-center space-x-2">
-            {swapAlert.type === 'success' && <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />}
-            {swapAlert.type === 'error' && <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />}
-            {swapAlert.type === 'info' && <ArrowLeftRight className="w-4 h-4 text-sky-600 shrink-0" />}
-            <span className="font-medium">{swapAlert.message}</span>
-          </div>
-          {selectedSlot && (
-            <button onClick={() => { setSelectedSlot(null); setSwapAlert(null); }} className="underline font-bold cursor-pointer">
-              Cancel
-            </button>
-          )}
-        </div>
-      )}
+      {/* Swap Feedback & Conflict Inspector Banner */}
+      <ConflictInspectorBanner
+        swapAlert={swapAlert}
+        selectedSlot={selectedSlot}
+        onCancelSelection={() => { setSelectedSlot(null); setSwapAlert(null); }}
+        onClearAlert={() => setSwapAlert(null)}
+        onInspectEntity={handleInspectEntity}
+      />
 
       {/* Main Weekly Timetable Grid */}
       <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
@@ -995,6 +1064,11 @@ export default function TimetableDetailPage() {
                       const isSelected = selectedSlot && selectedSlot.period === pi && selectedSlot.day === di;
                       const isSectionLunch = viewMode === 'section' && sectionLunchPeriod !== null && pi === sectionLunchPeriod;
                       const dimmed = cell && typeFilter !== 'ALL' && cell.type !== typeFilter;
+                      const compat = slotCompatibility?.[pi]?.[di] || null;
+                      const isConflictHighlight = Boolean(
+                        swapAlert?.type === 'error' &&
+                        swapAlert?.conflicts?.some(c => c.day === di && c.period === pi)
+                      );
 
                       if (isAfterCutoff) {
                         return (
@@ -1026,10 +1100,14 @@ export default function TimetableDetailPage() {
                       return (
                         <td
                           key={di}
+                          title={compat && !compat.valid ? compat.conflicts[0]?.message : undefined}
                           onClick={() => handleCellClick(pi, di, cell, isAfterCutoff)}
                           className={`border-r border-slate-200 p-1.5 align-top min-w-[145px] transition cursor-pointer select-none ${
                             isBreak ? 'bg-slate-100 cursor-not-allowed' :
                             isSelected ? 'bg-sky-100 ring-2 ring-sky-600 ring-inset' :
+                            isConflictHighlight ? 'bg-rose-50 ring-2 ring-rose-500 ring-inset' :
+                            compat && compat.valid ? 'bg-emerald-50/40 hover:bg-emerald-50 ring-1 ring-emerald-300/60 ring-inset' :
+                            compat && !compat.valid ? 'bg-rose-50/30 hover:bg-rose-50/60' :
                             'hover:bg-slate-50'
                           }`}
                         >
@@ -1054,11 +1132,19 @@ export default function TimetableDetailPage() {
                                   }`}>
                                     {cell.code}
                                   </span>
-                                  {cell.duration === 2 && (
+                                  {compat ? (
+                                    <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
+                                      compat.valid
+                                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                        : 'bg-rose-100 text-rose-800 border border-rose-300'
+                                    }`}>
+                                      {compat.valid ? '⇄ Swap OK' : `⚠ ${compat.shortTag}`}
+                                    </span>
+                                  ) : cell.duration === 2 ? (
                                     <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-white/80 text-slate-700 border border-slate-200">
                                       {dName === 'Wed' ? '1.5h Lab' : '2 hrs'}
                                     </span>
-                                  )}
+                                  ) : null}
                                 </div>
                                 <div className="text-xs font-bold text-slate-900 leading-snug line-clamp-2">{cell.name}</div>
                                 <div className="mt-1.5 space-y-0.5 text-[10.5px] text-slate-600">
@@ -1085,8 +1171,20 @@ export default function TimetableDetailPage() {
                               </div>
                             )
                           ) : (
-                            <div className="py-5 text-center text-[10.5px] text-slate-300 hover:text-sky-600 font-medium">
-                              {selectedSlot ? '+ Move here' : '—'}
+                            <div className="py-4 text-center text-[10.5px] font-medium">
+                              {compat ? (
+                                compat.valid ? (
+                                  <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                    ✓ Free
+                                  </span>
+                                ) : (
+                                  <span className="inline-block px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-bold">
+                                    ⚠ {compat.shortTag}
+                                  </span>
+                                )
+                              ) : (
+                                <span className="text-slate-300">—</span>
+                              )}
                             </div>
                           )}
                         </td>

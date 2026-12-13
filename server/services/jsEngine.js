@@ -500,7 +500,32 @@ function runJsValidator(input) {
   const teacherMap = new Map(teachers.map(t => [String(t._id || t.id), t]));
   const subjectMap = new Map(subjects.map(s => [String(s._id || s.id), s]));
 
+  const breakPeriods = new Set();
+  periods.forEach((p, idx) => {
+    if (p.isBreak) breakPeriods.add(idx);
+  });
+
+  const sectionLunchSlot = new Map();
+  for (const s of sections) {
+    const id = String(s._id || s.id);
+    const sName = (s.name || '').toUpperCase();
+    const sDept = (s.department || '').toUpperCase();
+    const lunchSlot = (sName.includes('CSE') || sName.includes('CS') || sName.includes('IT') || sName.includes('AIDS') ||
+      sDept.includes('COMPUTER') || sDept.includes('INFORMATION')) ? 3 : 4;
+    sectionLunchSlot.set(id, lunchSlot);
+  }
+
   const violations = [];
+  const pushViolation = (rule, message, extra = {}) => {
+    violations.push({
+      rule,
+      message,
+      constraintCode: rule,
+      description: message,
+      ...extra
+    });
+  };
+
   const teacherOccupancy = new Map();
   const roomOccupancy = new Map();
   const sectionOccupancy = new Map();
@@ -513,62 +538,66 @@ function runJsValidator(input) {
 
     // H11: Day and period boundaries
     if (d < 0 || d >= D) {
-      violations.push({ constraintCode: 'H11', description: 'Day out of bounds', assignmentIndex: idx });
+      pushViolation('H11', 'Day out of bounds', { assignmentIndex: idx, day: d, period: startP });
     }
     const maxP = (d >= 0 && d < D) ? dayMaxPeriods[d] : P;
     if (startP < 0 || (startP + dur) > maxP) {
-      violations.push({ constraintCode: 'H11', description: 'Period index exceeds daily boundary limit', assignmentIndex: idx });
+      pushViolation('H11', 'Period index exceeds daily working hours limit', { assignmentIndex: idx, day: d, period: startP });
     }
 
-    // Check period off-slots for collisions (H1, H2, H3)
+    const lunchSlot = sectionLunchSlot.get(String(a.sectionId));
+    const tea = teacherMap.get(String(a.teacherId));
+    const rm = roomMap.get(String(a.roomId));
+
+    // Check period off-slots for breaks, lunch, availability, and collisions (H1, H2, H3, H6, H10)
     for (let off = 0; off < dur; ++off) {
       const p = startP + off;
+      if (breakPeriods.has(p)) {
+        pushViolation('H10', 'Session scheduled during a designated break period', { entityId: a.sectionId, day: d, period: p });
+      }
+      if (lunchSlot !== undefined && p === lunchSlot) {
+        pushViolation('H10', "Session scheduled during section's designated lunch break", { entityId: a.sectionId, day: d, period: p });
+      }
+      if (tea && Array.isArray(tea.availability) && tea.availability[d] && tea.availability[d][p] === false) {
+        pushViolation('H6', 'Teacher marked unavailable in this slot', { entityId: a.teacherId, day: d, period: p });
+      }
+      if (rm && Array.isArray(rm.availability) && rm.availability[d] && rm.availability[d][p] === false) {
+        pushViolation('H6', 'Room marked unavailable in this slot', { entityId: a.roomId, day: d, period: p });
+      }
+
       const tKey = `${a.teacherId}_${d}_${p}`;
       const rKey = `${a.roomId}_${d}_${p}`;
       const sKey = `${a.sectionId}_${d}_${p}`;
 
       if (teacherOccupancy.has(tKey)) {
-        violations.push({ constraintCode: 'H1', description: 'Teacher double-booked', entityId: a.teacherId, day: d, period: p });
+        pushViolation('H1', 'Teacher double-booked', { entityId: a.teacherId, day: d, period: p });
       }
       teacherOccupancy.set(tKey, idx);
 
       if (roomOccupancy.has(rKey)) {
-        violations.push({ constraintCode: 'H2', description: 'Room double-booked', entityId: a.roomId, day: d, period: p });
+        pushViolation('H2', 'Room double-booked', { entityId: a.roomId, day: d, period: p });
       }
       roomOccupancy.set(rKey, idx);
 
       if (sectionOccupancy.has(sKey)) {
-        violations.push({ constraintCode: 'H3', description: 'Section double-booked', entityId: a.sectionId, day: d, period: p });
+        pushViolation('H3', 'Section double-booked', { entityId: a.sectionId, day: d, period: p });
       }
       sectionOccupancy.set(sKey, idx);
     }
 
     // H4 & H5: Room type and capacity
-    const rm = roomMap.get(String(a.roomId));
     const subj = subjectMap.get(String(a.subjectId));
     const sec = sectionMap.get(String(a.sectionId));
 
     if (rm && subj) {
       const reqType = subj.requiredRoomType || (subj.type === 'Theory' ? 'Classroom' : 'Laboratory');
       if (rm.type !== reqType) {
-        violations.push({ constraintCode: 'H4', description: `Room type mismatch (${rm.type} vs ${reqType})`, assignmentIndex: idx });
+        pushViolation('H5', `Room type mismatch (${rm.type} vs ${reqType})`, { assignmentIndex: idx, entityId: a.roomId, day: d, period: startP });
       }
-      const neededCap = (reqType === 'Classroom') ? (sec?.studentCount || 60) : Math.ceil((sec?.studentCount || 60) / 2);
+      const isLab = subj.type === 'Lab' || (dur === 2 && subj.code !== 'SPORTS');
+      const neededCap = isLab ? Math.ceil((sec?.studentCount || 60) / 2) : (sec?.studentCount || 60);
       if (rm.capacity < neededCap) {
-        violations.push({ constraintCode: 'H5', description: `Room capacity insufficient (${rm.capacity} < ${neededCap})`, assignmentIndex: idx });
-      }
-
-      // Strict Branch-wise fixed classroom check (no cross-rooming for theory classrooms)
-      if (reqType === 'Classroom' && rm.department && rm.department !== 'General' && sec?.department && sec.department !== 'General') {
-        const rmBranch = getBranchKey(rm.department || rm.name || rm.roomNumber);
-        const secBranch = getBranchKey(sec.department || sec.name);
-        if (rmBranch !== 'GEN' && secBranch !== 'GEN' && rmBranch !== secBranch) {
-          violations.push({
-            constraintCode: 'H5',
-            description: `Branch mismatch: ${sec.name} (${secBranch}) placed in foreign classroom ${rm.roomNumber || rm.name} (${rmBranch})`,
-            assignmentIndex: idx
-          });
-        }
+        pushViolation('H4', `Room capacity insufficient (${rm.capacity} < ${neededCap})`, { assignmentIndex: idx, entityId: a.roomId, day: d, period: startP });
       }
     }
   }
