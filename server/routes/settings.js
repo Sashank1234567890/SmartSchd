@@ -42,7 +42,28 @@ router.put('/', async (req, res, next) => {
     }
 
     if (dayTimings && Array.isArray(dayTimings) && dayTimings.length > 0) {
-      settings.dayTimings = dayTimings;
+      const activePeriods = settings.periods || [];
+      const totalP = activePeriods.length || 9;
+      const lastEnd = activePeriods[totalP - 1]?.end || '17:30';
+      const toMins = (t) => {
+        const [h, m] = String(t || '').split(':').map(Number);
+        return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : null;
+      };
+      const lastMins = toMins(lastEnd);
+
+      settings.dayTimings = dayTimings.map((dt) => {
+        const dEndMins = toMins(dt.end);
+        if (lastMins !== null && dEndMins !== null && dEndMins >= lastMins) {
+          return {
+            ...dt,
+            maxPeriodIndex: totalP,
+            note: (!dt.note || /early|wrap-up/i.test(dt.note))
+              ? `Full Day (${dt.start || '09:30'} - ${dt.end})`
+              : dt.note
+          };
+        }
+        return dt;
+      });
     }
 
     if (constraintConfig) {

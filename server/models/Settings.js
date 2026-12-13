@@ -126,6 +126,24 @@ settingsSchema.statics.getSingleton = async function(ownerId = null) {
     if (!doc.dayTimings || doc.dayTimings.length === 0) {
       doc.dayTimings = defaultDayTimings;
       modified = true;
+    } else if (doc.periods && doc.periods.length > 0) {
+      const totalP = doc.periods.length;
+      const lastEnd = doc.periods[totalP - 1]?.end || '17:30';
+      const toMins = (t) => {
+        const [h, m] = String(t || '').split(':').map(Number);
+        return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : null;
+      };
+      const lastMins = toMins(lastEnd);
+      for (const d of doc.dayTimings) {
+        const dEndMins = toMins(d.end);
+        if (lastMins !== null && dEndMins !== null && dEndMins >= lastMins && d.maxPeriodIndex < totalP) {
+          d.maxPeriodIndex = totalP;
+          if (!d.note || /early|wrap-up/i.test(d.note)) {
+            d.note = `Full Day (${d.start || '09:30'} - ${d.end})`;
+          }
+          modified = true;
+        }
+      }
     }
     if (doc.periods && doc.periods.length <= 7) {
       doc.periods = defaultPeriods;

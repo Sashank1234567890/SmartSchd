@@ -174,7 +174,13 @@ export default function TimetableDetailPage() {
   const subjectMap = useMemo(() => Object.fromEntries(subjects.map(s => [s._id, s])), [subjects]);
   const dayTimingMap = useMemo(() => Object.fromEntries(dayTimings.map(d => [d.day, d])), [dayTimings]);
   const maxPeriods = periodLabels.length || 9;
-  const isDayEarlyCutoff = (dt) => Boolean(dt && typeof dt.maxPeriodIndex === 'number' && dt.maxPeriodIndex < maxPeriods);
+  const fullDayEnd = periodLabels[maxPeriods - 1]?.end || '17:30';
+  const isDayEarlyCutoff = (dt) => Boolean(
+    dt &&
+    typeof dt.maxPeriodIndex === 'number' &&
+    dt.maxPeriodIndex < maxPeriods &&
+    (!dt.end || dt.end < fullDayEnd)
+  );
   const earlyDismissalDays = useMemo(
     () => DAYS.slice(0, numDays).filter(d => isDayEarlyCutoff(dayTimingMap[d])),
     [dayTimingMap, numDays, maxPeriods]

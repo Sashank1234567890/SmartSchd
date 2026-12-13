@@ -355,7 +355,13 @@ export default function TimetableViewer() {
   }, [dayTimings]);
 
   const maxPeriods = periodLabels.length || 9;
-  const isDayEarlyCutoff = (dt) => Boolean(dt && typeof dt.maxPeriodIndex === 'number' && dt.maxPeriodIndex < maxPeriods);
+  const fullDayEnd = periodLabels[maxPeriods - 1]?.end || '17:30';
+  const isDayEarlyCutoff = (dt) => Boolean(
+    dt &&
+    typeof dt.maxPeriodIndex === 'number' &&
+    dt.maxPeriodIndex < maxPeriods &&
+    (!dt.end || dt.end < fullDayEnd)
+  );
   const earlyDismissalDays = useMemo(
     () => DAYS.slice(0, numDays).filter(d => isDayEarlyCutoff(dayTimingMap[d])),
     [dayTimingMap, numDays, maxPeriods]

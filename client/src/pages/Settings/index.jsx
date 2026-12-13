@@ -70,10 +70,23 @@ export default function SettingsPage() {
       const res = await axios.get('/api/settings');
       const data = res.data.data;
       if (data) {
+        const loadedPeriods = data.periods || [];
         setWorkingDays(data.workingDays || ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
-        setPeriods(data.periods || []);
+        setPeriods(loadedPeriods);
         if (data.dayTimings && Array.isArray(data.dayTimings) && data.dayTimings.length > 0) {
-          setDayTimings(data.dayTimings);
+          const totalP = loadedPeriods.length || 9;
+          const lastEnd = loadedPeriods[totalP - 1]?.end || '17:30';
+          const normalized = data.dayTimings.map((dt) => {
+            if (dt.end && dt.end >= lastEnd && typeof dt.maxPeriodIndex === 'number' && dt.maxPeriodIndex < totalP) {
+              return {
+                ...dt,
+                maxPeriodIndex: totalP,
+                note: (!dt.note || /early|wrap-up/i.test(dt.note)) ? `Full Day (${dt.start || '09:30'} - ${dt.end})` : dt.note
+              };
+            }
+            return dt;
+          });
+          setDayTimings(normalized);
         }
         if (data.constraintConfig?.weights) {
           setWeights(data.constraintConfig.weights);
@@ -136,6 +149,30 @@ export default function SettingsPage() {
     setPeriods(updated);
   };
 
+  const toMinutes = (hhmm) => {
+    const [h, m] = String(hhmm || '').split(':').map(Number);
+    return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : null;
+  };
+
+  const inferMaxPeriodForEnd = (endStr, periodsList) => {
+    const totalP = periodsList.length || 9;
+    const lastEnd = periodsList[totalP - 1]?.end || '17:30';
+    const endMins = toMinutes(endStr);
+    const lastMins = toMinutes(lastEnd);
+    if (endMins === null || lastMins === null) return totalP;
+    if (endMins >= lastMins) return totalP;
+    let count = 0;
+    for (const p of periodsList) {
+      const pEndMins = toMinutes(p.end);
+      if (pEndMins !== null && pEndMins <= endMins + 10) {
+        count++;
+      } else {
+        break;
+      }
+    }
+    return Math.max(1, Math.min(totalP, count));
+  };
+
   const updateDayTiming = (dayName, field, value) => {
     const totalP = periods.length || 9;
     const defaultFullEnd = periods[periods.length - 1]?.end || '17:30';
@@ -143,14 +180,30 @@ export default function SettingsPage() {
       const exists = prev.find(d => d.day === dayName);
       const base = exists || { day: dayName, start: '09:30', end: defaultFullEnd, maxPeriodIndex: totalP, note: 'Full Day' };
       const next = { ...base, [field]: value };
-      if (field === 'maxPeriodIndex') {
+
+      if (field === 'end') {
+        const nextMax = inferMaxPeriodForEnd(value, periods);
+        next.maxPeriodIndex = nextMax;
+        if (nextMax >= totalP) {
+          if (!base.note || /early|wrap-up/i.test(base.note)) {
+            next.note = `Full Day (${next.start} - ${value})`;
+          }
+        } else if (!base.note || /full day/i.test(base.note)) {
+          next.note = `Early Wrap-Up (${next.start} - ${value})`;
+        }
+      } else if (field === 'maxPeriodIndex') {
         if (value >= totalP) {
-          if (base.end === '15:30') next.end = defaultFullEnd;
+          const prevEndMins = toMinutes(base.end);
+          const fullEndMins = toMinutes(defaultFullEnd);
+          if (base.end === '15:30' || (prevEndMins !== null && fullEndMins !== null && prevEndMins < fullEndMins)) {
+            next.end = defaultFullEnd;
+          }
           if (!base.note || /early|wrap-up/i.test(base.note)) {
             next.note = `Full Day (${next.start} - ${next.end})`;
           }
-        } else if (value === 6) {
-          if (base.end === defaultFullEnd || base.end === '17:30') next.end = '15:30';
+        } else {
+          const cutoffEnd = value === 6 ? '15:30' : (periods[value - 1]?.end || base.end);
+          next.end = cutoffEnd;
           if (!base.note || /full day/i.test(base.note)) {
             next.note = `Early Wrap-Up (${next.start} - ${next.end})`;
           }
@@ -247,7 +300,7 @@ export default function SettingsPage() {
         <div>
           <h2 className="text-2xl font-bold text-slate-900 tracking-tight">Calendar & Schedule Configuration</h2>
           <p className="text-sm text-slate-500 mt-0.5">
-            Configure working days, college timing (09:30 - 17:30), Wednesday early wrap-up (15:30), breaks, and optimization weights.
+            Configure working days, day-wise operating hours, breaks, and schedule preferences.
           </p>
         </div>
         <div className="flex items-center space-x-3">
