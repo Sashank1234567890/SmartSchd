@@ -2,6 +2,7 @@ const User = require('../models/User');
 const Section = require('../models/Section');
 const Room = require('../models/Room');
 const Teacher = require('../models/Teacher');
+const Settings = require('../models/Settings');
 const { hashPassword } = require('./auth');
 
 let initialized = false;
@@ -46,13 +47,15 @@ async function ensureAuthSetup() {
     await Promise.all([
       dropLegacyIndex(Section, 'name_1'),
       dropLegacyIndex(Room, 'roomNumber_1'),
-      dropLegacyIndex(Teacher, 'teacherCode_1')
+      dropLegacyIndex(Teacher, 'teacherCode_1'),
+      dropLegacyIndex(Settings, 'key_1')
     ]);
 
     await Promise.all([
       Section.syncIndexes().catch(() => {}),
       Room.syncIndexes().catch(() => {}),
-      Teacher.syncIndexes().catch(() => {})
+      Teacher.syncIndexes().catch(() => {}),
+      Settings.syncIndexes().catch(() => {})
     ]);
 
     initialized = true;

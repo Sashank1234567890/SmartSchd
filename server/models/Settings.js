@@ -85,7 +85,7 @@ settingsSchema.statics.getSingleton = async function(ownerId = null) {
     : { $or: [{ ownerId: null }, { ownerId: { $exists: false } }] };
   let doc = await this.findOne(filter);
   if (!doc) {
-    doc = await this.create({
+    const payload = {
       ownerId: ownerId || null,
       workingDays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
       periods: defaultPeriods,
@@ -105,7 +105,21 @@ settingsSchema.statics.getSingleton = async function(ownerId = null) {
         backtrackingTimeLimitMs: 10000,
         backtrackingNodeLimit: 5000000
       }
-    });
+    };
+    try {
+      doc = await this.create(payload);
+    } catch (err) {
+      if (err.code === 11000) {
+        if (err.message && err.message.includes('key_1')) {
+          await this.collection.dropIndex('key_1').catch(() => {});
+          doc = await this.create(payload).catch(async () => await this.findOne(filter));
+        } else {
+          doc = await this.findOne(filter);
+        }
+      } else {
+        throw err;
+      }
+    }
   } else {
     // If doc exists but dayTimings or modern periods not populated, update it
     let modified = false;
