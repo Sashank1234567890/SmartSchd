@@ -48,21 +48,11 @@ int main() {
 
     // Index sections
     std::unordered_map<std::string, json> sectionsMap;
-    std::unordered_map<std::string, int> sectionLunchSlot;
     if (input.contains("sections") && input["sections"].is_array()) {
         for (auto& s : input["sections"]) {
             std::string id = s.contains("_id") ? s["_id"].get<std::string>() : s.value("id", "");
             if (!id.empty()) {
                 sectionsMap[id] = s;
-                std::string sName = s.value("name", "");
-                std::string sDept = s.value("department", "");
-                if (sName.find("CSE") != std::string::npos || sName.find("CS") != std::string::npos ||
-                    sName.find("IT") != std::string::npos || sName.find("AIDS") != std::string::npos ||
-                    sDept.find("Computer") != std::string::npos || sDept.find("Information") != std::string::npos) {
-                    sectionLunchSlot[id] = 3; // Shift 1 Lunch (12:30 - 13:15)
-                } else {
-                    sectionLunchSlot[id] = 4; // Shift 2 Lunch (13:15 - 14:00)
-                }
             }
         }
     }
@@ -159,13 +149,10 @@ int main() {
             violations.push_back({"H11", "Period index out of daily working hours bounds", sectionId, day, startPeriod});
         }
 
-        // H10: Break Overlap Check & Staggered Mess Lunch Check
+        // H10: Designated Break & Lunch Check (uniform across all sections)
         for (int p = startPeriod; p < startPeriod + duration; ++p) {
             if (breakPeriods.count(p)) {
                 violations.push_back({"H10", "Session scheduled during a designated break period", sectionId, day, p});
-            }
-            if (sectionLunchSlot.count(sectionId) && sectionLunchSlot[sectionId] == p) {
-                violations.push_back({"H10", "Session scheduled during section's designated mess lunch break", sectionId, day, p});
             }
         }
 

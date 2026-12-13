@@ -93,20 +93,9 @@ int main() {
         std::string id = r["_id"].get<std::string>();
         roomBusy[id] = Grid(D, std::vector<bool>(P, false));
     }
-    std::unordered_map<std::string, int> sectionLunchSlot;
     for (const auto& s : j["sections"]) {
         std::string id = s["_id"].get<std::string>();
         sectionBusy[id] = Grid(D, std::vector<bool>(P, false));
-
-        std::string sName = s.value("name", "");
-        std::string sDept = s.value("department", "");
-        if (sName.find("CSE") != std::string::npos || sName.find("CS") != std::string::npos ||
-            sName.find("IT") != std::string::npos || sName.find("AIDS") != std::string::npos ||
-            sDept.find("Computer") != std::string::npos || sDept.find("Information") != std::string::npos) {
-            sectionLunchSlot[id] = 3; // Shift 1 Lunch (12:30 - 13:15)
-        } else {
-            sectionLunchSlot[id] = 4; // Shift 2 Lunch (13:15 - 14:00)
-        }
     }
 
     auto canPlace = [&](const std::string& tid, const std::string& rid, const std::string& sid,
@@ -116,7 +105,6 @@ int main() {
             if (pp >= P) return false;
             if (pp >= dayMaxPeriods[d]) return false;
             if (isBreak[pp]) return false;
-            if (sectionLunchSlot.count(sid) && sectionLunchSlot[sid] == pp) return false; // Staggered Mess Lunch!
             if (!teacherAvail[tid][d][pp]) return false;
             if (!roomAvail[rid][d][pp]) return false;
             if (teacherBusy[tid][d][pp]) return false;

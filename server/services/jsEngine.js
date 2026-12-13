@@ -42,7 +42,7 @@ function runJsScheduler(input, algorithm = 'combined') {
     { periodIndex: 0, name: 'P1', startTime: '09:30', endTime: '10:30', isBreak: false },
     { periodIndex: 1, name: 'P2', startTime: '10:30', endTime: '11:30', isBreak: false },
     { periodIndex: 2, name: 'P3', startTime: '11:30', endTime: '12:30', isBreak: false },
-    { periodIndex: 3, name: 'Lunch Break', startTime: '12:30', endTime: '13:30', isBreak: false },
+    { periodIndex: 3, name: 'Lunch Break', startTime: '12:30', endTime: '13:30', isBreak: true },
     { periodIndex: 4, name: 'P5', startTime: '13:30', endTime: '14:30', isBreak: false },
     { periodIndex: 5, name: 'P6', startTime: '14:30', endTime: '15:30', isBreak: false },
     { periodIndex: 6, name: 'P7', startTime: '15:30', endTime: '16:30', isBreak: false },
@@ -129,18 +129,6 @@ function runJsScheduler(input, algorithm = 'combined') {
     const g = Array.from({ length: D }, () => Array(P).fill(false));
     sectionBusy.set(sId, g);
     if (s.name) sectionBusy.set(s.name, g);
-  }
-
-  // Staggered Lunch Shift: Shift 1 (Period 3) vs Shift 2 (Period 4)
-  const sectionLunchSlot = new Map();
-  for (const s of sections) {
-    const id = String(s._id || s.id || s.name);
-    const sName = (s.name || '').toUpperCase();
-    const sDept = (s.department || '').toUpperCase();
-    const lunchSlot = (sName.includes('CSE') || sName.includes('CS') || sName.includes('IT') || sName.includes('AIDS') ||
-        sDept.includes('COMPUTER') || sDept.includes('INFORMATION')) ? 3 : 4;
-    sectionLunchSlot.set(id, lunchSlot);
-    if (s.name) sectionLunchSlot.set(s.name, lunchSlot);
   }
 
   const secSize = new Map();
@@ -279,7 +267,6 @@ function runJsScheduler(input, algorithm = 'combined') {
       if (pp >= P) return false;
       if (pp >= dayMaxPeriods[d]) return false;
       if (isBreak[pp]) return false;
-      if (sectionLunchSlot.get(s.sectionId) === pp) return false;
 
       if (tAvail && !tAvail[d][pp]) return false;
       if (rAvail && !rAvail[d][pp]) return false;
@@ -475,7 +462,7 @@ function runJsValidator(input) {
     { periodIndex: 0, name: 'P1', startTime: '09:30', endTime: '10:30', isBreak: false },
     { periodIndex: 1, name: 'P2', startTime: '10:30', endTime: '11:30', isBreak: false },
     { periodIndex: 2, name: 'P3', startTime: '11:30', endTime: '12:30', isBreak: false },
-    { periodIndex: 3, name: 'Lunch Break', startTime: '12:30', endTime: '13:30', isBreak: false },
+    { periodIndex: 3, name: 'Lunch Break', startTime: '12:30', endTime: '13:30', isBreak: true },
     { periodIndex: 4, name: 'P5', startTime: '13:30', endTime: '14:30', isBreak: false },
     { periodIndex: 5, name: 'P6', startTime: '14:30', endTime: '15:30', isBreak: false },
     { periodIndex: 6, name: 'P7', startTime: '15:30', endTime: '16:30', isBreak: false },
@@ -504,16 +491,6 @@ function runJsValidator(input) {
   periods.forEach((p, idx) => {
     if (p.isBreak) breakPeriods.add(idx);
   });
-
-  const sectionLunchSlot = new Map();
-  for (const s of sections) {
-    const id = String(s._id || s.id);
-    const sName = (s.name || '').toUpperCase();
-    const sDept = (s.department || '').toUpperCase();
-    const lunchSlot = (sName.includes('CSE') || sName.includes('CS') || sName.includes('IT') || sName.includes('AIDS') ||
-      sDept.includes('COMPUTER') || sDept.includes('INFORMATION')) ? 3 : 4;
-    sectionLunchSlot.set(id, lunchSlot);
-  }
 
   const violations = [];
   const pushViolation = (rule, message, extra = {}) => {
@@ -545,18 +522,14 @@ function runJsValidator(input) {
       pushViolation('H11', 'Period index exceeds daily working hours limit', { assignmentIndex: idx, day: d, period: startP });
     }
 
-    const lunchSlot = sectionLunchSlot.get(String(a.sectionId));
     const tea = teacherMap.get(String(a.teacherId));
     const rm = roomMap.get(String(a.roomId));
 
-    // Check period off-slots for breaks, lunch, availability, and collisions (H1, H2, H3, H6, H10)
+    // Check period off-slots for breaks, availability, and collisions (H1, H2, H3, H6, H10)
     for (let off = 0; off < dur; ++off) {
       const p = startP + off;
       if (breakPeriods.has(p)) {
         pushViolation('H10', 'Session scheduled during a designated break period', { entityId: a.sectionId, day: d, period: p });
-      }
-      if (lunchSlot !== undefined && p === lunchSlot) {
-        pushViolation('H10', "Session scheduled during section's designated lunch break", { entityId: a.sectionId, day: d, period: p });
       }
       if (tea && Array.isArray(tea.availability) && tea.availability[d] && tea.availability[d][p] === false) {
         pushViolation('H6', 'Teacher marked unavailable in this slot', { entityId: a.teacherId, day: d, period: p });

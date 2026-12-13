@@ -1,22 +1,5 @@
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-export function getSectionLunchPeriod(section) {
-  if (!section) return 4;
-  const name = (section.name || '').toUpperCase();
-  const dept = (section.department || '').toUpperCase();
-  if (
-    name.includes('CSE') ||
-    name.includes('CS') ||
-    name.includes('IT') ||
-    name.includes('AIDS') ||
-    dept.includes('COMPUTER') ||
-    dept.includes('INFORMATION')
-  ) {
-    return 3;
-  }
-  return 4;
-}
-
 export function isSameAssignment(a, b) {
   if (!a || !b) return false;
   if (a === b) return true;
@@ -134,7 +117,6 @@ export function simulateMoveConflicts({
     const sec = sectionMap[moved.sectionId];
     const tea = teacherMap[moved.teacherId];
     const rm = roomMap[moved.roomId];
-    const lunchSlot = getSectionLunchPeriod(sec);
 
     // 1. Bounds / Day cutoff
     if (d < 0 || d >= numDays || startP < 0 || startP + dur > dayMax) {
@@ -170,25 +152,6 @@ export function simulateMoveConflicts({
           shortTag: 'Break',
           title: `Overlaps break at ${dName} ${pLabel}`,
           message: `${movedDesc.subjectCode} overlaps the designated break period at ${dName} ${pLabel}.`,
-          day: d,
-          dayName: dName,
-          period: p,
-          periodLabel: pLabel,
-          entityType: 'section',
-          entityId: moved.sectionId,
-          entityName: movedDesc.sectionName,
-          sourceAssignment: movedDesc,
-          conflictingAssignment: null
-        });
-      }
-
-      if (sec && p === lunchSlot) {
-        addConflict({
-          rule: 'H10',
-          category: 'Lunch Break Conflict',
-          shortTag: 'Lunch',
-          title: `${movedDesc.sectionName} has Lunch at ${dName} ${pLabel}`,
-          message: `${movedDesc.subjectCode} overlaps ${movedDesc.sectionName}'s Lunch Break (${lunchSlot === 3 ? '12:30–1:15 PM' : '1:15–2:00 PM'}).`,
           day: d,
           dayName: dName,
           period: p,

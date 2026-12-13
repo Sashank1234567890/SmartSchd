@@ -6,23 +6,6 @@
 
 const DEFAULT_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-function getLunchPeriodForSection(section) {
-  if (!section) return 4;
-  const sName = (section.name || '').toUpperCase();
-  const sDept = (section.department || '').toUpperCase();
-  if (
-    sName.includes('CSE') ||
-    sName.includes('CS') ||
-    sName.includes('IT') ||
-    sName.includes('AIDS') ||
-    sDept.includes('COMPUTER') ||
-    sDept.includes('INFORMATION')
-  ) {
-    return 3; // Shift 1 Lunch (12:30 - 13:15)
-  }
-  return 4; // Shift 2 Lunch (13:15 - 14:00)
-}
-
 function describeAssignment(a, maps) {
   const sec = maps.sections.get(String(a.sectionId));
   const tea = maps.teachers.get(String(a.teacherId));
@@ -135,8 +118,7 @@ function analyzeScheduleConflicts({
       });
     }
 
-    // H10: Breaks & Lunch
-    const lunchSlot = getLunchPeriodForSection(sec);
+    // H10: Designated Breaks (including unified Lunch Break)
     for (let off = 0; off < dur; off++) {
       const p = startP + off;
       const pLabel = periodLabels[p] || `P${p + 1}`;
@@ -147,24 +129,6 @@ function analyzeScheduleConflicts({
           category: 'Break Period Overlap',
           title: `Overlaps scheduled break at ${dayName} ${pLabel}`,
           message: `${desc.subjectCode} (${desc.sectionName}) overlaps the designated break period at ${dayName} ${pLabel}.`,
-          day: d,
-          dayName,
-          period: p,
-          periodLabel: pLabel,
-          entityType: 'section',
-          entityId: a.sectionId,
-          entityName: desc.sectionName,
-          sourceAssignment: desc,
-          conflictingAssignment: null
-        });
-      }
-
-      if (sec && p === lunchSlot) {
-        conflicts.push({
-          rule: 'H10',
-          category: 'Lunch Break Conflict',
-          title: `${desc.sectionName} has Lunch Break at ${dayName} ${pLabel}`,
-          message: `${desc.subjectCode} cannot be placed at ${dayName} ${pLabel} because it is ${desc.sectionName}'s lunch break (${lunchSlot === 3 ? '12:30 – 1:15 PM' : '1:15 – 2:00 PM'}).`,
           day: d,
           dayName,
           period: p,
@@ -364,6 +328,5 @@ function analyzeScheduleConflicts({
 }
 
 module.exports = {
-  analyzeScheduleConflicts,
-  getLunchPeriodForSection
+  analyzeScheduleConflicts
 };

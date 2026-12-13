@@ -398,17 +398,6 @@ export default function TimetableViewer() {
     return 'Timetable';
   }, [viewMode, selectedBranchId, selectedTeacherId, selectedRoomId, sectionMap, teacherMap, roomMap]);
 
-  const isShift1 = useMemo(() => {
-    if (viewMode !== 'section' || !selectedBranchId) return null;
-    const sec = sectionMap[selectedBranchId];
-    if (!sec) return null;
-    const name = sec.name || '';
-    const dept = sec.department || '';
-    return name.includes('CSE') || name.includes('CS') || name.includes('IT') || name.includes('AIDS') || dept.includes('Computer') || dept.includes('Information');
-  }, [viewMode, selectedBranchId, sectionMap]);
-
-  const sectionLunchPeriod = isShift1 === null ? null : (isShift1 ? 3 : 4);
-
   const filteredAssignments = useMemo(() => {
     if (!schedule?.schedule?.assignments) return [];
     const assgn = schedule.schedule.assignments;
@@ -658,16 +647,14 @@ export default function TimetableViewer() {
       const rowLabel = `${label}${timeStr}${wedTimeStr}`;
 
       if (isBreak) {
-        rows.push([rowLabel, ...dayHeaders.map(() => '(Break)')]);
+        const breakTag = periodLabels[pi]?.breakType === 'lunch' ? '(Lunch Break)' : `(${label})`;
+        rows.push([rowLabel, ...dayHeaders.map(() => breakTag)]);
       } else {
         rows.push([rowLabel, ...row.map((cell, di) => {
           const dName = DAYS[di];
           const dt = dayTimingMap[dName];
           if (isDayEarlyCutoff(dt) && pi >= dt.maxPeriodIndex) {
             return `(Early Wrap-up ${dt.end || ''})`.trim();
-          }
-          if (viewMode === 'section' && sectionLunchPeriod !== null && pi === sectionLunchPeriod) {
-            return isShift1 ? '(Shift 1 Lunch 12:30-13:15)' : '(Shift 2 Lunch 13:15-14:00)';
           }
           if (!cell) return '';
           if (!cell.isFirst) return `(Continued: ${cell.code})`;
@@ -719,15 +706,15 @@ export default function TimetableViewer() {
       const wedTimeStr = (hasWedEarlyDismissal && WED_PERIOD_TIMES[pi]) ? `\nWed: ${WED_PERIOD_TIMES[pi]}` : '';
       const firstCol = `${label}${timeStr}${wedTimeStr}`;
 
-      if (isBreak) return [firstCol, ...dayHeaders.map(() => '(Break)')];
+      if (isBreak) {
+        const breakLabel = periodLabels[pi]?.breakType === 'lunch' ? `Lunch Break\n(${periodLabels[pi]?.timeRange || 'Break'})` : '(Break)';
+        return [firstCol, ...dayHeaders.map(() => breakLabel)];
+      }
       return [firstCol, ...row.map((cell, di) => {
         const dName = DAYS[di];
         const dt = dayTimingMap[dName];
         if (isDayEarlyCutoff(dt) && pi >= dt.maxPeriodIndex) {
           return `Early Wrap-Up\n(${dt.end || 'Early'})`;
-        }
-        if (viewMode === 'section' && sectionLunchPeriod !== null && pi === sectionLunchPeriod) {
-          return isShift1 ? 'Shift 1 Lunch\n(12:30 - 1:15 PM)' : 'Shift 2 Lunch\n(1:15 - 2:00 PM)';
         }
         if (!cell) return '—';
         if (!cell.isFirst) return `↳ ${cell.code} (cont.)`;
@@ -827,9 +814,6 @@ export default function TimetableViewer() {
           }
         });
 
-        const secIsShift1 = sec.name.includes('CSE') || sec.name.includes('CS') || sec.name.includes('IT') || sec.name.includes('AIDS') || (sec.department || '').includes('Computer') || (sec.department || '').includes('Information');
-        const secLunchSlot = secIsShift1 ? 3 : 4;
-
         const dayHeaders = DAYS.slice(0, numDays).map(d => {
           const dt = dayTimingMap[d];
           if (d === 'Wed' && hasWedEarlyDismissal) return `Wed (45m classes)\n${dt.start} - ${dt.end}\n(Early Dismissal)`;
@@ -844,7 +828,10 @@ export default function TimetableViewer() {
           const wedTimeStr = (hasWedEarlyDismissal && WED_PERIOD_TIMES[pi]) ? `\nWed: ${WED_PERIOD_TIMES[pi]}` : '';
           const firstCol = `${pLabel}${pTime}${wedTimeStr}`;
 
-          if (isBreak) return [firstCol, ...dayHeaders.map(() => '(Break)')];
+          if (isBreak) {
+            const breakTxt = periodLabels[pi]?.breakType === 'lunch' ? `Lunch Break\n(${periodLabels[pi]?.timeRange || 'Break'})` : '(Break)';
+            return [firstCol, ...dayHeaders.map(() => breakTxt)];
+          }
 
           return [
             firstCol,
@@ -853,9 +840,6 @@ export default function TimetableViewer() {
               const dt = dayTimingMap[dName];
               if (isDayEarlyCutoff(dt) && pi >= dt.maxPeriodIndex) {
                 return `Early Wrap-Up\n(${dt.end || 'Early'})`;
-              }
-              if (pi === secLunchSlot) {
-                return secIsShift1 ? 'Shift 1 Lunch\n(12:30 - 1:15 PM)' : 'Shift 2 Lunch\n(1:15 - 2:00 PM)';
               }
               if (!cell) return '—';
               if (!cell.isFirst) return `↳ ${cell.code} (cont.)`;
@@ -1561,7 +1545,7 @@ export default function TimetableViewer() {
                         const dt = dayTimingMap[dName];
                         const isAfterCutoff = isDayEarlyCutoff(dt) && pi >= dt.maxPeriodIndex;
                         const isSelected = selectedSlot && selectedSlot.period === pi && selectedSlot.day === di;
-                        const isSectionLunch = viewMode === 'section' && sectionLunchPeriod !== null && pi === sectionLunchPeriod;
+                        const isLunchBreak = isBreak && (periodLabels[pi]?.breakType === 'lunch' || /lunch/i.test(pLabel));
                         const compat = slotCompatibility?.[pi]?.[di] || null;
                         const isConflictHighlight = Boolean(
                           swapAlert?.type === 'error' &&
@@ -1583,19 +1567,16 @@ export default function TimetableViewer() {
                           );
                         }
 
-                        if (isSectionLunch && !cell) {
+                        if (isLunchBreak && !cell) {
                           return (
                             <td key={di} className="border-r border-slate-200 px-2 py-2 text-center align-middle bg-amber-50/70 border-l-2 border-l-amber-400 select-none">
                               <div className="py-2.5 px-1 rounded text-center">
                                 <div className="text-[11px] font-bold text-amber-900">
-                                  Shift {isShift1 ? '1' : '2'} Lunch Break
+                                  {pLabel}
                                 </div>
-                                <div className="text-[10px] text-amber-700 font-mono mt-0.5 font-semibold">
-                                  {isShift1 ? '12:30 – 1:15 PM' : '1:15 – 2:00 PM'}
-                                </div>
-                                {dName === 'Wed' && hasWedEarlyDismissal && (
-                                  <div className="text-[8.5px] text-amber-600 font-medium mt-0.5">
-                                    (Wed 45-min Break)
+                                {pTime && (
+                                  <div className="text-[10px] text-amber-700 font-mono mt-0.5 font-semibold">
+                                    {pTime}
                                   </div>
                                 )}
                               </div>

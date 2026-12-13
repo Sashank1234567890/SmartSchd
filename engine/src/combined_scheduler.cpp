@@ -43,7 +43,6 @@ struct Assignment {
 int D = 0, P = 0;
 std::vector<bool> periodIsBreak;
 std::vector<int> dayMaxPeriods;
-std::unordered_map<std::string, int> sectionLunchSlot;
 
 std::vector<Room> allRooms;
 std::unordered_map<std::string, std::vector<Room>> roomsByType;
@@ -75,7 +74,6 @@ bool canPlace(const Session& s, const std::string& roomId, int d, int p, bool st
         if (pp >= P) return false;
         if (d < (int)dayMaxPeriods.size() && pp >= dayMaxPeriods[d]) return false;
         if (periodIsBreak[pp]) return false;
-        if (sectionLunchSlot.count(s.sectionId) && sectionLunchSlot[s.sectionId] == pp) return false;
         if (!teacherAvail[s.teacherId][d][pp]) return false;
         if (!roomAvail[roomId][d][pp]) return false;
         if (teacherBusy[s.teacherId][d][pp]) return false;
@@ -166,16 +164,6 @@ int main() {
         std::string id = s.contains("_id") ? s["_id"].get<std::string>() : s.value("id", "");
         sectionBusy[id] = Grid(D, std::vector<bool>(P, false));
         sectionDayPeriods[id] = std::vector<int>(D, 0);
-
-        std::string sName = s.value("name", "");
-        std::string sDept = s.value("department", "");
-        if (sName.find("CSE") != std::string::npos || sName.find("CS") != std::string::npos ||
-            sName.find("IT") != std::string::npos || sName.find("AIDS") != std::string::npos ||
-            sDept.find("Computer") != std::string::npos || sDept.find("Information") != std::string::npos) {
-            sectionLunchSlot[id] = 3; // Shift 1 (12:30 - 13:15)
-        } else {
-            sectionLunchSlot[id] = 4; // Shift 2 (13:15 - 14:00)
-        }
     }
 
     for (const auto& r : j["rooms"]) {

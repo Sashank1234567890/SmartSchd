@@ -49,7 +49,6 @@ struct Room {
 int D = 0, P = 0;
 std::vector<bool> periodIsBreak;
 std::vector<int> dayMaxPeriods;
-std::unordered_map<std::string, int> sectionLunchSlot;
 std::vector<Room> allRooms;
 
 using Grid = std::vector<std::vector<bool>>;
@@ -77,7 +76,6 @@ bool slotValid(const Session& s, const Slot& sl, bool strictDayCheck) {
         if (p >= P) return false;
         if (sl.day < (int)dayMaxPeriods.size() && p >= dayMaxPeriods[sl.day]) return false;
         if (periodIsBreak[p]) return false;
-        if (sectionLunchSlot.count(s.sectionId) && sectionLunchSlot[s.sectionId] == p) return false;
         if (!teacherAvail[s.teacherId][sl.day][p]) return false;
         if (!roomAvail[sl.roomId][sl.day][p]) return false;
         if (teacherBusy[s.teacherId][sl.day][p]) return false;
@@ -119,7 +117,6 @@ std::vector<Slot> candidateSlots(const Session& s) {
                 for (int off = 0; off < s.durationPeriods && ok; ++off) {
                     int pp = p + off;
                     if (periodIsBreak[pp]) { ok = false; break; }
-                    if (sectionLunchSlot.count(s.sectionId) && sectionLunchSlot[s.sectionId] == pp) { ok = false; break; }
                     if (!teacherAvail[s.teacherId][d][pp]) { ok = false; break; }
                     if (!roomAvail[r.id][d][pp]) { ok = false; break; }
                 }
@@ -211,16 +208,6 @@ int main() {
         std::string id = s["_id"].get<std::string>();
         sectionBusy[id] = Grid(D, std::vector<bool>(P, false));
         sectionDayPeriods[id] = std::vector<int>(D, 0);
-
-        std::string sName = s.value("name", "");
-        std::string sDept = s.value("department", "");
-        if (sName.find("CSE") != std::string::npos || sName.find("CS") != std::string::npos ||
-            sName.find("IT") != std::string::npos || sName.find("AIDS") != std::string::npos ||
-            sDept.find("Computer") != std::string::npos || sDept.find("Information") != std::string::npos) {
-            sectionLunchSlot[id] = 3; // Shift 1 (12:30 - 13:15)
-        } else {
-            sectionLunchSlot[id] = 4; // Shift 2 (13:15 - 14:00)
-        }
     }
 
     for (const auto& r : j["rooms"])

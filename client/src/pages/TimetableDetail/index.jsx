@@ -220,17 +220,6 @@ export default function TimetableDetailPage() {
     return rm ? `${rm.name} (${rm.roomNumber || rm.type})` : 'Room Schedule';
   }, [viewMode, selectedSectionId, selectedTeacherId, selectedRoomId, sectionMap, teacherMap, roomMap]);
 
-  const isShift1 = useMemo(() => {
-    if (viewMode !== 'section' || !selectedSectionId) return null;
-    const sec = sectionMap[selectedSectionId];
-    if (!sec) return null;
-    const name = sec.name || '';
-    const dept = sec.department || '';
-    return name.includes('CSE') || name.includes('CS') || name.includes('IT') || name.includes('AIDS') || dept.includes('Computer') || dept.includes('Information');
-  }, [viewMode, selectedSectionId, sectionMap]);
-
-  const sectionLunchPeriod = isShift1 === null ? null : (isShift1 ? 3 : 4);
-
   const filteredAssignments = useMemo(() => {
     const assgn = timetable?.assignments || [];
     if (viewMode === 'section') return selectedSectionId ? assgn.filter(a => a.sectionId === selectedSectionId) : assgn;
@@ -541,15 +530,13 @@ export default function TimetableDetailPage() {
       const rowLabel = `${label}${timeStr}`;
 
       if (isBreak) {
-        rows.push([rowLabel, ...dayHeaders.map(() => '(Break)')]);
+        const breakTag = periodLabels[pi]?.breakType === 'lunch' ? '(Lunch Break)' : `(${label})`;
+        rows.push([rowLabel, ...dayHeaders.map(() => breakTag)]);
       } else {
         rows.push([rowLabel, ...row.map((cell, di) => {
           const dName = DAYS[di];
           const dt = dayTimingMap[dName];
           if (isDayEarlyCutoff(dt) && pi >= dt.maxPeriodIndex) return `(Early Wrap-up ${dt.end || ''})`.trim();
-          if (viewMode === 'section' && sectionLunchPeriod !== null && pi === sectionLunchPeriod) {
-            return isShift1 ? '(Shift 1 Lunch 12:30-13:15)' : '(Shift 2 Lunch 13:15-14:00)';
-          }
           if (!cell) return '';
           if (!cell.isFirst) return `(Continued: ${cell.code})`;
           return `${cell.code} - ${cell.name} [${cell.section}] (${cell.teacher}, ${cell.room})`;
@@ -593,14 +580,14 @@ export default function TimetableDetailPage() {
       const timeStr = periodLabels[pi]?.timeRange ? `\nStd: ${periodLabels[pi].timeRange}` : '';
       const wedTimeStr = (hasWedEarlyDismissal && WED_PERIOD_TIMES[pi]) ? `\nWed: ${WED_PERIOD_TIMES[pi]}` : '';
       const firstCol = `${label}${timeStr}${wedTimeStr}`;
-      if (isBreak) return [firstCol, ...dayHeaders.map(() => '(Break)')];
+      if (isBreak) {
+        const breakLabel = periodLabels[pi]?.breakType === 'lunch' ? `Lunch Break\n(${periodLabels[pi]?.timeRange || 'Break'})` : '(Break)';
+        return [firstCol, ...dayHeaders.map(() => breakLabel)];
+      }
       return [firstCol, ...row.map((cell, di) => {
         const dName = DAYS[di];
         const dt = dayTimingMap[dName];
         if (isDayEarlyCutoff(dt) && pi >= dt.maxPeriodIndex) return `Early Wrap-Up\n(${dt.end || 'Early'})`;
-        if (viewMode === 'section' && sectionLunchPeriod !== null && pi === sectionLunchPeriod) {
-          return isShift1 ? 'Shift 1 Lunch\n(12:30 - 1:15 PM)' : 'Shift 2 Lunch\n(1:15 - 2:00 PM)';
-        }
         if (!cell) return '—';
         if (!cell.isFirst) return `↳ ${cell.code} (cont.)`;
         return `${cell.code}\n${cell.name}\n${cell.teacher}\n${cell.room}`;
@@ -659,8 +646,6 @@ export default function TimetableDetailPage() {
           }
         });
 
-        const secIsShift1 = sec.name.includes('CSE') || sec.name.includes('CS') || sec.name.includes('IT') || sec.name.includes('AIDS') || (sec.department || '').includes('Computer');
-        const secLunchSlot = secIsShift1 ? 3 : 4;
         const dayHeaders = DAYS.slice(0, numDays).map(d => {
           const dt = dayTimingMap[d];
           if (d === 'Wed' && hasWedEarlyDismissal) return `Wed (45m)\n${dt.start} - ${dt.end}`;
@@ -669,12 +654,14 @@ export default function TimetableDetailPage() {
         const body = secGrid.map((row, pi) => {
           const isBreak = periodLabels[pi]?.isBreak;
           const pLabel = periodLabels[pi]?.label || `P${pi + 1}`;
-          if (isBreak) return [pLabel, ...dayHeaders.map(() => '(Break)')];
+          if (isBreak) {
+            const breakTxt = periodLabels[pi]?.breakType === 'lunch' ? 'Lunch Break' : '(Break)';
+            return [pLabel, ...dayHeaders.map(() => breakTxt)];
+          }
           return [pLabel, ...row.map((cell, di) => {
             const dName = DAYS[di];
             const dt = dayTimingMap[dName];
             if (isDayEarlyCutoff(dt) && pi >= dt.maxPeriodIndex) return 'Early Wrap-Up';
-            if (pi === secLunchSlot) return secIsShift1 ? 'Lunch (12:30-1:15)' : 'Lunch (1:15-2:00)';
             if (!cell) return '—';
             if (!cell.isFirst) return `↳ ${cell.code} (cont.)`;
             return `${cell.code}: ${cell.name}\n${cell.teacher}\n${cell.room}`;
@@ -1072,7 +1059,7 @@ export default function TimetableDetailPage() {
                       const dt = dayTimingMap[dName];
                       const isAfterCutoff = isDayEarlyCutoff(dt) && pi >= dt.maxPeriodIndex;
                       const isSelected = selectedSlot && selectedSlot.period === pi && selectedSlot.day === di;
-                      const isSectionLunch = viewMode === 'section' && sectionLunchPeriod !== null && pi === sectionLunchPeriod;
+                      const isLunchBreak = isBreak && (periodLabels[pi]?.breakType === 'lunch' || /lunch/i.test(pLabel));
                       const dimmed = cell && typeFilter !== 'ALL' && cell.type !== typeFilter;
                       const compat = slotCompatibility?.[pi]?.[di] || null;
                       const isConflictHighlight = Boolean(
@@ -1093,17 +1080,19 @@ export default function TimetableDetailPage() {
                         );
                       }
 
-                      if (isSectionLunch && !cell) {
+                      if (isLunchBreak && !cell) {
                         return (
                           <td key={di} className="border-r border-slate-200 px-2 py-2.5 text-center align-middle bg-amber-50/60 select-none">
                             <div className="inline-flex flex-col items-center justify-center px-3 py-1.5 rounded-xl bg-amber-100/70 border border-amber-200">
                               <div className="flex items-center space-x-1 text-[11px] font-bold text-amber-900">
                                 <Utensils className="w-3 h-3" />
-                                <span>Lunch Break</span>
+                                <span>{pLabel}</span>
                               </div>
-                              <div className="text-[10px] text-amber-700 font-mono font-semibold mt-0.5">
-                                {isShift1 ? '12:30 – 1:15 PM' : '1:15 – 2:00 PM'}
-                              </div>
+                              {pTime && (
+                                <div className="text-[10px] text-amber-700 font-mono font-semibold mt-0.5">
+                                  {pTime}
+                                </div>
+                              )}
                             </div>
                           </td>
                         );
