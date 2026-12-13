@@ -43,6 +43,7 @@ export default function TimetableViewer() {
 
   const [targetScope, setTargetScope] = useState('ALL');
   const [algorithm, setAlgorithm] = useState('combined'); // Admin-only
+  const [userStrategy, setUserStrategy] = useState('auto'); // 'auto' or specific algorithm
   const [customTitle, setCustomTitle] = useState('');
 
   // Filter views for display
@@ -249,6 +250,7 @@ export default function TimetableViewer() {
       const sectionIds = targetScope === 'ALL' ? [] : [targetScope];
       const res = await axios.post(`${API}/api/generate/auto`, {
         sectionIds,
+        strategy: userStrategy,
         title: customTitle.trim() || undefined
       });
       const tt = res.data.data;
@@ -1011,7 +1013,7 @@ export default function TimetableViewer() {
             </div>
           ) : (
             <div className="pt-4 border-t border-slate-100 grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-              <div className="md:col-span-4">
+              <div className="md:col-span-3">
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">Target Sections</label>
                 <select
                   value={targetScope}
@@ -1028,7 +1030,23 @@ export default function TimetableViewer() {
                 </select>
               </div>
 
-              <div className="md:col-span-5">
+              <div className="md:col-span-3">
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">Scheduling Mode</label>
+                <select
+                  value={userStrategy}
+                  onChange={e => setUserStrategy(e.target.value)}
+                  disabled={loading}
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-xs font-semibold text-slate-800 bg-white focus:outline-hidden focus:ring-2 focus:ring-sky-500"
+                >
+                  <option value="auto">Auto / Smart Best (Recommended)</option>
+                  <option value="graph-coloring">Graph Coloring (Least Congested)</option>
+                  <option value="combined">Combined (Graph + Backtracking)</option>
+                  <option value="backtracking">Constraint Backtracking</option>
+                  <option value="greedy">Greedy (Fast Sequential)</option>
+                </select>
+              </div>
+
+              <div className="md:col-span-3">
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">Timetable Title (Optional)</label>
                 <input
                   type="text"

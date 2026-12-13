@@ -11,7 +11,7 @@ function standardDeviation(array) {
   return Math.sqrt(variance);
 }
 
-function computeSoftMetrics(assignments, { sections = [], teachers = [], subjects = [], periods = [], dayTimings = [], workingDays = [], numDays = 5 } = {}) {
+function computeSoftMetrics(assignments, { sections = [], teachers = [], subjects = [], periods = [], dayTimings = [], workingDays = [], maxConsecutivePeriods = 3, numDays = 5 } = {}) {
   if (!Array.isArray(assignments) || assignments.length === 0) {
     return {
       facultyLoadStdDev: 0,
@@ -157,7 +157,8 @@ function computeSoftMetrics(assignments, { sections = [], teachers = [], subject
     }
   }
 
-  // Count consecutive teaching overload (>= 3 continuous classes without a gap/break)
+  // Count consecutive teaching overload (>= maxConsecutivePeriods continuous classes without a gap/break)
+  const consecLimit = Math.max(2, parseInt(maxConsecutivePeriods, 10) || 3);
   let teacherBackToBackCount = 0;
   for (const [_, periodsSet] of teacherDayPeriods.entries()) {
     const sorted = Array.from(periodsSet).sort((a, b) => a - b);
@@ -168,7 +169,7 @@ function computeSoftMetrics(assignments, { sections = [], teachers = [], subject
       } else {
         streak = 1;
       }
-      if (streak >= 3) teacherBackToBackCount += 1;
+      if (streak >= consecLimit) teacherBackToBackCount += 1;
     }
   }
 

@@ -939,39 +939,54 @@ export default function SettingsPage() {
         })}
       </div>
 
-      {/* Section 4 & 5: Admin-only Soft Constraint Weights & Hard Constraints Catalog */}
-      {isAdmin && (
-        <>
-          <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-xs space-y-4">
+      {/* Section 3: Soft Constraint Weights (Parameter Tuning for All Users) */}
+      <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
             <div className="flex items-center space-x-2">
               <Sliders className="w-5 h-5 text-sky-600" />
-              <h3 className="text-base font-bold text-slate-900">Soft Constraint Weights (Optimization Penalties)</h3>
+              <h3 className="text-base font-bold text-slate-900">3. Schedule Optimization Tuning</h3>
             </div>
-            <p className="text-xs text-slate-500">
-              Fine-tune the penalty coefficients applied to soft constraint deviations during scheduling.
+            <p className="text-xs text-slate-500 mt-0.5">
+              Tune how strongly the scheduler minimizes idle gaps, teacher workload imbalance, congestion, and consecutive classes.
             </p>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pt-2">
-              {Object.entries(weights).map(([key, val]) => (
-                <div key={key} className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-700 capitalize">{key.replace(/([A-Z])/g, ' $1')}</span>
-                    <span className="text-xs font-mono font-semibold bg-white px-2 py-0.5 rounded border border-slate-200">{val}</span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="10"
-                    step="1"
-                    value={val}
-                    onChange={(e) => setWeights({ ...weights, [key]: parseInt(e.target.value, 10) })}
-                    className="w-full accent-sky-600"
-                  />
-                </div>
-              ))}
-            </div>
           </div>
+          <div className="flex items-center space-x-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 shrink-0">
+            <span className="text-xs font-semibold text-slate-700">Max Consecutive Teacher Slots:</span>
+            <input
+              type="number"
+              min="2"
+              max="6"
+              value={maxConsecutivePeriods}
+              onChange={(e) => setMaxConsecutivePeriods(parseInt(e.target.value, 10) || 3)}
+              className="w-14 px-2 py-1 text-xs font-bold border border-slate-300 rounded bg-white text-center"
+            />
+          </div>
+        </div>
 
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pt-2">
+          {Object.entries(weights).map(([key, val]) => (
+            <div key={key} className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-700 capitalize">{key.replace(/([A-Z])/g, ' $1')}</span>
+                <span className="text-xs font-mono font-semibold bg-white px-2 py-0.5 rounded border border-slate-200">{val}</span>
+              </div>
+              <input
+                type="range"
+                min="0"
+                max="10"
+                step="1"
+                value={val}
+                onChange={(e) => setWeights({ ...weights, [key]: parseInt(e.target.value, 10) })}
+                className="w-full accent-sky-600"
+              />
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Section 4: Hard Constraints Reference */}
+      {isAdmin && (
           <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-xs space-y-4">
             <div className="flex items-center space-x-2">
               <ShieldCheck className="w-5 h-5 text-emerald-600" />
@@ -995,7 +1010,6 @@ export default function SettingsPage() {
               ))}
             </div>
           </div>
-        </>
       )}
     </form>
   );

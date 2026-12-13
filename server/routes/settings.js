@@ -17,7 +17,9 @@ router.get('/', async (req, res, next) => {
           workingDays: settings.workingDays,
           periods: settings.periods,
           dayTimings: settings.dayTimings,
-          dayTemplates: settings.dayTemplates || []
+          dayTemplates: settings.dayTemplates || [],
+          constraintConfig: settings.constraintConfig,
+          engineDefaults: settings.engineDefaults
         },
         error: null
       });

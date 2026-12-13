@@ -71,31 +71,37 @@ const ALGO_TIE_PRIORITY = {
   greedy: 3
 };
 
-function scoreCandidate(cand) {
+function scoreCandidate(cand, weights = {}) {
   // Higher is better for first tuple elements, lower congestion penalty for tie-breakers
   const isValid = cand.validationStatus !== 'INVALID' && cand.hardViolationsCount === 0 ? 1 : 0;
   const isComplete = cand.validationStatus === 'VALID_COMPLETE' ? 1 : 0;
   const isNonGreedy = cand.algorithm !== 'greedy' ? 1 : 0;
   const scheduled = cand.scheduledCount || 0;
+  const wGaps = typeof weights?.gaps === 'number' ? weights.gaps : 1;
+  const wWorkload = typeof weights?.workloadBalance === 'number' ? weights.workloadBalance : 1;
+  const wConsec = typeof weights?.consecutiveTeaching === 'number' ? weights.consecutiveTeaching : 1;
+  const wDist = typeof weights?.distribution === 'number' ? weights.distribution : 1;
+  const wEarlyLate = typeof weights?.earlyLate === 'number' ? weights.earlyLate : 1;
+
   const softPenalty =
-    ((cand.softMetrics?.dailyDistributionStdDev || 0) * 15) +
-    ((cand.softMetrics?.maxSectionDailyLoad || 0) * 4) +
-    ((cand.softMetrics?.facultyLoadStdDev || 0) * 8) +
-    ((cand.softMetrics?.teacherBackToBackCount || 0) * 3) +
+    ((cand.softMetrics?.dailyDistributionStdDev || 0) * 15 * wDist) +
+    ((cand.softMetrics?.maxSectionDailyLoad || 0) * 4 * wDist) +
+    ((cand.softMetrics?.facultyLoadStdDev || 0) * 8 * wWorkload) +
+    ((cand.softMetrics?.teacherBackToBackCount || 0) * 3 * wConsec) +
     ((cand.softMetrics?.sameSubjectSameDayCount || 0) * 12) +
-    ((cand.softMetrics?.studentIdleGapCount || 0) * 1.5) +
-    ((cand.softMetrics?.peakConcurrentClasses || 0) * 0.25);
+    ((cand.softMetrics?.studentIdleGapCount || 0) * 1.5 * wGaps) +
+    ((cand.softMetrics?.peakConcurrentClasses || 0) * 0.25 * wEarlyLate);
   const algoPriority = ALGO_TIE_PRIORITY[cand.algorithm] ?? 4;
   const runtime = cand.runtimeMs || 999999;
 
   return { isValid, isComplete, isNonGreedy, scheduled, softPenalty, algoPriority, runtime };
 }
 
-function selectBestCandidate(candidates) {
+function selectBestCandidate(candidates, weights = {}) {
   if (!candidates || candidates.length === 0) return null;
   const sorted = [...candidates].sort((a, b) => {
-    const sa = scoreCandidate(a);
-    const sb = scoreCandidate(b);
+    const sa = scoreCandidate(a, weights);
+    const sb = scoreCandidate(b, weights);
     if (sb.isValid !== sa.isValid) return sb.isValid - sa.isValid;
     if (sb.isComplete !== sa.isComplete) return sb.isComplete - sa.isComplete;
     if (sb.isNonGreedy !== sa.isNonGreedy) return sb.isNonGreedy - sa.isNonGreedy;
@@ -120,10 +126,15 @@ router.use(requireAuth);
 router.post('/auto', async (req, res) => {
   try {
     const routeStartMs = Date.now();
-    const { sectionIds: rawIds, title } = req.body || {};
+    const { sectionIds: rawIds, title, strategy } = req.body || {};
     const { settings, sections, teachers, rooms, subjects, sectionIds } = await prepareData(rawIds, req.ownerId);
 
-    const primaryAlgorithms = ['graph-coloring', 'combined', 'backtracking'];
+    const requestedStrategy = ['graph-coloring', 'combined', 'backtracking', 'greedy'].includes(strategy)
+      ? strategy
+      : 'auto';
+    const primaryAlgorithms = requestedStrategy === 'auto'
+      ? ['graph-coloring', 'combined', 'backtracking']
+      : [requestedStrategy];
     const candidates = [];
 
     const evaluateCandidate = async (algo) => {
@@ -165,6 +176,7 @@ router.post('/auto', async (req, res) => {
           periods: settings.periods,
           dayTimings: settings.dayTimings,
           workingDays: settings.workingDays,
+          maxConsecutivePeriods: settings.constraintConfig?.maxConsecutivePeriods || 3,
           numDays: settings.workingDays ? settings.workingDays.length : 5
         });
 
@@ -198,14 +210,16 @@ router.post('/auto', async (req, res) => {
     }
 
     // Only use greedy as a last resort if none of graph-coloring, combined, or backtracking generated a valid timetable
-    const hasPrimaryValid = candidates.some(
-      c => c.validationStatus !== 'INVALID' && c.hardViolationsCount === 0 && c.scheduledCount > 0
-    );
-    if (!hasPrimaryValid) {
-      await evaluateCandidate('greedy');
+    if (requestedStrategy === 'auto') {
+      const hasPrimaryValid = candidates.some(
+        c => c.validationStatus !== 'INVALID' && c.hardViolationsCount === 0 && c.scheduledCount > 0
+      );
+      if (!hasPrimaryValid) {
+        await evaluateCandidate('greedy');
+      }
     }
 
-    const best = selectBestCandidate(candidates);
+    const best = selectBestCandidate(candidates, settings.constraintConfig?.weights || {});
     if (!best) {
       return res.status(500).json(envelope(false, null, {
         code: 'E_GENERATION_FAILED',
