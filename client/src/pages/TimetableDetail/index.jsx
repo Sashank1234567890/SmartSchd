@@ -714,18 +714,19 @@ export default function TimetableDetailPage() {
       {/* Top Breadcrumb & Back */}
       <div className="flex items-center justify-between">
         <button
-          onClick={() => navigate('/profile')}
+          onClick={() => navigate('/timetables')}
           className="inline-flex items-center space-x-1.5 text-xs font-semibold text-slate-600 hover:text-sky-700 transition cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Back to Profile & Pinned</span>
+          <span>Back to Timetable Page</span>
         </button>
 
         <Link
-          to="/timetables"
-          className="text-xs font-semibold text-sky-600 hover:text-sky-800 hover:underline"
+          to="/profile"
+          className="inline-flex items-center space-x-1 text-xs font-semibold text-sky-600 hover:text-sky-800 hover:underline"
         >
-          + Generate Another Timetable
+          <Pin className="w-3.5 h-3.5" />
+          <span>View Pinned in Profile</span>
         </Link>
       </div>
 

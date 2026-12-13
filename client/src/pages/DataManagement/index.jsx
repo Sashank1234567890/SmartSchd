@@ -461,25 +461,36 @@ export default function DataManagement() {
 
             {/* Feedback alert */}
             {presetFeedback && (
-              <div className={`p-3.5 rounded-xl text-xs flex items-start space-x-2.5 ${
+              <div className={`p-3.5 rounded-xl text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
                 presetFeedback.success ? 'bg-emerald-50 border border-emerald-200 text-emerald-900' : 'bg-rose-50 border border-rose-200 text-rose-900'
               }`}>
-                {presetFeedback.success ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
-                ) : (
-                  <AlertCircle className="w-4 h-4 text-rose-600 mt-0.5 shrink-0" />
-                )}
-                <div>
-                  <div className="font-bold">{presetFeedback.message}</div>
-                  {presetFeedback.details && (
-                    <div className="mt-1 text-[11px] text-emerald-800 flex items-center space-x-3">
-                      <span>• Sections: {presetFeedback.details.sectionsImported}</span>
-                      <span>• Rooms: {presetFeedback.details.roomsImported}</span>
-                      <span>• Faculty: {presetFeedback.details.teachersImported}</span>
-                      <span>• Courses: {presetFeedback.details.subjectsImported}</span>
-                    </div>
+                <div className="flex items-start space-x-2.5">
+                  {presetFeedback.success ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-rose-600 mt-0.5 shrink-0" />
                   )}
+                  <div>
+                    <div className="font-bold">{presetFeedback.message}</div>
+                    {presetFeedback.details && (
+                      <div className="mt-1 text-[11px] text-emerald-800 flex items-center space-x-3">
+                        <span>• Sections: {presetFeedback.details.sectionsImported}</span>
+                        <span>• Rooms: {presetFeedback.details.roomsImported}</span>
+                        <span>• Faculty: {presetFeedback.details.teachersImported}</span>
+                        <span>• Courses: {presetFeedback.details.subjectsImported}</span>
+                      </div>
+                    )}
+                  </div>
                 </div>
+                {presetFeedback.success && (
+                  <Link
+                    to="/timetables"
+                    onClick={() => setPresetModalOpen(false)}
+                    className="inline-flex items-center px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shrink-0"
+                  >
+                    Generate Timetable →
+                  </Link>
+                )}
               </div>
             )}
 
@@ -749,17 +760,26 @@ export default function DataManagement() {
 
             {/* Results feedback */}
             {importResult && (
-              <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg text-xs space-y-1">
-                <div className="flex items-center font-bold space-x-1.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  <span>Import Completed Successfully!</span>
+              <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="space-y-1">
+                  <div className="flex items-center font-bold space-x-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <span>Import Completed Successfully!</span>
+                  </div>
+                  <p>
+                    &bull; Sections: {importResult.sectionsImported} | Rooms: {importResult.roomsImported} | Faculty: {importResult.teachersImported} | Courses: {importResult.subjectsImported}
+                  </p>
+                  {importResult.warnings && importResult.warnings.length > 0 && (
+                    <p className="text-amber-700 mt-1">Warnings: {importResult.warnings.join(' ')}</p>
+                  )}
                 </div>
-                <p>
-                  &bull; Sections: {importResult.sectionsImported} | Rooms: {importResult.roomsImported} | Faculty: {importResult.teachersImported} | Courses: {importResult.subjectsImported}
-                </p>
-                {importResult.warnings && importResult.warnings.length > 0 && (
-                  <p className="text-amber-700 mt-1">Warnings: {importResult.warnings.join(' ')}</p>
-                )}
+                <Link
+                  to="/timetables"
+                  onClick={() => setImportModalOpen(false)}
+                  className="inline-flex items-center px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shrink-0"
+                >
+                  Generate Timetable →
+                </Link>
               </div>
             )}
 
