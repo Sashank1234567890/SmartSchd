@@ -64,19 +64,30 @@ async function prepareData(rawIds, ownerId = null) {
   return { settings, sections, teachers, rooms, subjects, sectionIds };
 }
 
+const ALGO_TIE_PRIORITY = {
+  'graph-coloring': 0,
+  combined: 1,
+  backtracking: 2,
+  greedy: 3
+};
+
 function scoreCandidate(cand) {
-  // Higher is better for first tuple elements, lower penalty for tie-breakers
+  // Higher is better for first tuple elements, lower congestion penalty for tie-breakers
   const isValid = cand.validationStatus !== 'INVALID' && cand.hardViolationsCount === 0 ? 1 : 0;
   const isComplete = cand.validationStatus === 'VALID_COMPLETE' ? 1 : 0;
   const scheduled = cand.scheduledCount || 0;
   const softPenalty =
-    ((cand.softMetrics?.sameSubjectSameDayCount || 0) * 10) +
-    ((cand.softMetrics?.studentIdleGapCount || 0) * 2) +
-    (cand.softMetrics?.facultyLoadStdDev || 0) +
-    (cand.softMetrics?.dailyDistributionStdDev || 0);
+    ((cand.softMetrics?.dailyDistributionStdDev || 0) * 15) +
+    ((cand.softMetrics?.maxSectionDailyLoad || 0) * 4) +
+    ((cand.softMetrics?.facultyLoadStdDev || 0) * 8) +
+    ((cand.softMetrics?.teacherBackToBackCount || 0) * 3) +
+    ((cand.softMetrics?.sameSubjectSameDayCount || 0) * 12) +
+    ((cand.softMetrics?.studentIdleGapCount || 0) * 1.5) +
+    ((cand.softMetrics?.peakConcurrentClasses || 0) * 0.25);
+  const algoPriority = ALGO_TIE_PRIORITY[cand.algorithm] ?? 4;
   const runtime = cand.runtimeMs || 999999;
 
-  return { isValid, isComplete, scheduled, softPenalty, runtime };
+  return { isValid, isComplete, scheduled, softPenalty, algoPriority, runtime };
 }
 
 function selectBestCandidate(candidates) {
@@ -87,7 +98,8 @@ function selectBestCandidate(candidates) {
     if (sb.isValid !== sa.isValid) return sb.isValid - sa.isValid;
     if (sb.isComplete !== sa.isComplete) return sb.isComplete - sa.isComplete;
     if (sb.scheduled !== sa.scheduled) return sb.scheduled - sa.scheduled;
-    if (Math.abs(sa.softPenalty - sb.softPenalty) > 0.001) return sa.softPenalty - sb.softPenalty;
+    if (Math.abs(sa.softPenalty - sb.softPenalty) > 0.5) return sa.softPenalty - sb.softPenalty;
+    if (sa.algoPriority !== sb.algoPriority) return sa.algoPriority - sb.algoPriority;
     return sa.runtime - sb.runtime;
   });
   return sorted[0];
@@ -109,13 +121,13 @@ router.post('/auto', async (req, res) => {
     const { sectionIds: rawIds, title } = req.body || {};
     const { settings, sections, teachers, rooms, subjects, sectionIds } = await prepareData(rawIds, req.ownerId);
 
-    const algorithms = ['combined', 'greedy', 'graph-coloring', 'backtracking'];
+    const algorithms = ['graph-coloring', 'combined', 'backtracking', 'greedy'];
     const candidates = [];
 
     for (const algo of algorithms) {
       const elapsedMs = Date.now() - routeStartMs;
       const hasValidComplete = candidates.some(c => c.validationStatus === 'VALID_COMPLETE');
-      if (candidates.length > 0 && ((hasValidComplete && elapsedMs >= 3500) || elapsedMs >= 6500)) {
+      if (candidates.length > 0 && ((hasValidComplete && elapsedMs >= 5500) || elapsedMs >= 7000)) {
         break;
       }
 
@@ -154,6 +166,7 @@ router.post('/auto', async (req, res) => {
           sections,
           teachers,
           subjects,
+          periods: settings.periods,
           numDays: settings.workingDays ? settings.workingDays.length : 5
         });
 

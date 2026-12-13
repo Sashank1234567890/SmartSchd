@@ -11,32 +11,42 @@ function standardDeviation(array) {
   return Math.sqrt(variance);
 }
 
-function computeSoftMetrics(assignments, { sections = [], teachers = [], subjects = [], numDays = 5 } = {}) {
+function computeSoftMetrics(assignments, { sections = [], teachers = [], subjects = [], periods = [], numDays = 5 } = {}) {
   if (!Array.isArray(assignments) || assignments.length === 0) {
     return {
       facultyLoadStdDev: 0,
       sameSubjectSameDayCount: 0,
       dailyDistributionStdDev: 0,
       studentIdleGapCount: 0,
-      roomDisciplineMismatches: 0
+      roomDisciplineMismatches: 0,
+      maxSectionDailyLoad: 0,
+      teacherBackToBackCount: 0,
+      peakConcurrentClasses: 0
     };
   }
 
+  const breakPeriods = new Set();
+  if (Array.isArray(periods)) {
+    periods.forEach((p, idx) => {
+      if (p?.isBreak) breakPeriods.add(idx);
+    });
+  }
+
   // 1. Same-subject same-day count
-  // Map: `${sectionId}-${day}-${subjectId}` -> count
   const sectionDaySubjectMap = new Map();
   let sameSubjectSameDayCount = 0;
 
-  // 2. Faculty daily load: teacherId -> array of 5 days count
+  // 2. Faculty daily load & periods
   const teacherDayLoad = new Map();
+  const teacherDayPeriods = new Map();
   for (const t of teachers) {
     teacherDayLoad.set(t._id.toString(), new Array(numDays).fill(0));
   }
 
-  // 3. Section daily load: sectionId -> array of 5 days count
+  // 3. Section daily load & periods
   const sectionDayLoad = new Map();
-  // 4. Section day periods for gaps: `${sectionId}-${day}` -> Set of periods
   const sectionDayPeriods = new Map();
+  const slotConcurrency = new Map();
 
   for (const s of sections) {
     const sId = s._id.toString();
@@ -44,28 +54,25 @@ function computeSoftMetrics(assignments, { sections = [], teachers = [], subject
   }
 
   let roomDisciplineMismatches = 0;
-  const subjectMap = new Map();
-  for (const sub of subjects) {
-    subjectMap.set(sub._id.toString(), sub);
-  }
 
   for (const a of assignments) {
     const secId = a.sectionId?.toString();
     const tchId = a.teacherId?.toString();
     const subId = a.subjectId?.toString();
     const day = a.day;
-    const period = a.period;
+    const startP = a.startPeriod !== undefined ? a.startPeriod : a.period;
+    const dur = a.durationPeriods || 1;
 
     if (day === undefined || day >= numDays) continue;
 
     // Faculty load
     if (tchId && teacherDayLoad.has(tchId)) {
-      teacherDayLoad.get(tchId)[day] += 1;
+      teacherDayLoad.get(tchId)[day] += dur;
     }
 
     // Section load
     if (secId && sectionDayLoad.has(secId)) {
-      sectionDayLoad.get(secId)[day] += 1;
+      sectionDayLoad.get(secId)[day] += dur;
     }
 
     // Same subject same day
@@ -78,13 +85,22 @@ function computeSoftMetrics(assignments, { sections = [], teachers = [], subject
       }
     }
 
-    // Periods for gaps
-    if (secId && period !== undefined) {
-      const dpKey = `${secId}-${day}`;
-      if (!sectionDayPeriods.has(dpKey)) {
-        sectionDayPeriods.set(dpKey, new Set());
+    if (startP !== undefined) {
+      for (let off = 0; off < dur; off++) {
+        const p = startP + off;
+        if (secId) {
+          const dpKey = `${secId}-${day}`;
+          if (!sectionDayPeriods.has(dpKey)) sectionDayPeriods.set(dpKey, new Set());
+          sectionDayPeriods.get(dpKey).add(p);
+        }
+        if (tchId) {
+          const tdKey = `${tchId}-${day}`;
+          if (!teacherDayPeriods.has(tdKey)) teacherDayPeriods.set(tdKey, new Set());
+          teacherDayPeriods.get(tdKey).add(p);
+        }
+        const slotKey = `${day}-${p}`;
+        slotConcurrency.set(slotKey, (slotConcurrency.get(slotKey) || 0) + 1);
       }
-      sectionDayPeriods.get(dpKey).add(period);
     }
   }
 
@@ -100,10 +116,14 @@ function computeSoftMetrics(assignments, { sections = [], teachers = [], subject
     ? teacherStdDevs.reduce((a, b) => a + b, 0) / teacherStdDevs.length
     : 0;
 
-  // Compute Section Distribution Std Dev
+  // Compute Section Distribution Std Dev & Max Daily Load
   const sectionStdDevs = [];
+  let maxSectionDailyLoad = 0;
   for (const [_, days] of sectionDayLoad.entries()) {
     const totalPeriods = days.reduce((a, b) => a + b, 0);
+    for (const dLoad of days) {
+      if (dLoad > maxSectionDailyLoad) maxSectionDailyLoad = dLoad;
+    }
     if (totalPeriods > 0) {
       sectionStdDevs.push(standardDeviation(days));
     }
@@ -112,19 +132,38 @@ function computeSoftMetrics(assignments, { sections = [], teachers = [], subject
     ? sectionStdDevs.reduce((a, b) => a + b, 0) / sectionStdDevs.length
     : 0;
 
-  // Compute Student Idle Gaps
+  // Compute Student Idle Gaps (excluding break periods)
   let studentIdleGapCount = 0;
   for (const [_, periodsSet] of sectionDayPeriods.entries()) {
     if (periodsSet.size <= 1) continue;
     const sorted = Array.from(periodsSet).sort((a, b) => a - b);
     const minP = sorted[0];
     const maxP = sorted[sorted.length - 1];
-    // Any period between minP and maxP not in set is an idle gap
     for (let p = minP + 1; p < maxP; p++) {
-      if (!periodsSet.has(p)) {
+      if (!periodsSet.has(p) && !breakPeriods.has(p)) {
         studentIdleGapCount += 1;
       }
     }
+  }
+
+  // Count consecutive teaching overload (>= 3 continuous classes without a gap/break)
+  let teacherBackToBackCount = 0;
+  for (const [_, periodsSet] of teacherDayPeriods.entries()) {
+    const sorted = Array.from(periodsSet).sort((a, b) => a - b);
+    let streak = 0;
+    for (let i = 0; i < sorted.length; i++) {
+      if (i > 0 && sorted[i] === sorted[i - 1] + 1) {
+        streak += 1;
+      } else {
+        streak = 1;
+      }
+      if (streak >= 3) teacherBackToBackCount += 1;
+    }
+  }
+
+  let peakConcurrentClasses = 0;
+  for (const count of slotConcurrency.values()) {
+    if (count > peakConcurrentClasses) peakConcurrentClasses = count;
   }
 
   return {
@@ -132,7 +171,10 @@ function computeSoftMetrics(assignments, { sections = [], teachers = [], subject
     sameSubjectSameDayCount,
     dailyDistributionStdDev: Math.round(avgSectionStdDev * 100) / 100,
     studentIdleGapCount,
-    roomDisciplineMismatches
+    roomDisciplineMismatches,
+    maxSectionDailyLoad,
+    teacherBackToBackCount,
+    peakConcurrentClasses
   };
 }
 
