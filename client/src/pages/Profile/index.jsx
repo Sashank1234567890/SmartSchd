@@ -371,7 +371,7 @@ export default function ProfilePage() {
 
                 <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
                   <button
-                    onClick={() => navigate(`/timetables?id=${item._id}`)}
+                    onClick={() => navigate(`/timetables/${item._id}`)}
                     className="flex-1 flex items-center justify-center space-x-1.5 px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-lg transition cursor-pointer"
                   >
                     <Eye className="w-3.5 h-3.5" />
@@ -420,11 +420,11 @@ export default function ProfilePage() {
                 </div>
                 <div className="flex items-center space-x-2">
                   <button
-                    onClick={() => navigate(`/timetables?id=${item._id}`)}
+                    onClick={() => navigate(`/timetables/${item._id}`)}
                     className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg cursor-pointer flex items-center space-x-1"
                   >
                     <Eye className="w-3.5 h-3.5" />
-                    <span>View</span>
+                    <span>Open Timetable</span>
                   </button>
                   <button
                     onClick={() => handleTogglePin(item)}

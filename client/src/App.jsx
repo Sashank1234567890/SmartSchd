@@ -9,6 +9,7 @@ import DataManagement from './pages/DataManagement';
 import SettingsPage from './pages/Settings';
 import GenerationLab from './pages/GenerationLab';
 import TimetableViewer from './pages/TimetableViewer';
+import TimetableDetailPage from './pages/TimetableDetail';
 import AlgorithmComparison from './pages/AlgorithmComparison';
 import ProfilePage from './pages/Profile';
 
@@ -67,6 +68,7 @@ export default function App() {
           <Route path="data" element={<DataManagement />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="timetables" element={<TimetableViewer />} />
+          <Route path="timetables/:id" element={<TimetableDetailPage />} />
           <Route path="profile" element={<ProfilePage />} />
           <Route
             path="generate"

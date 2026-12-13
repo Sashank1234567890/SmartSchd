@@ -944,27 +944,36 @@ export default function TimetableViewer() {
 
           {schedule && (
             <div className="ml-auto flex items-center flex-wrap gap-2">
-              {/* Pin to Profile button for User */}
+              {/* Open Dedicated Timetable Page button for User */}
               {!isAdmin && activeUserTimetable && (
-                <button
-                  onClick={() => {
-                    if (activeUserTimetable.isPinned) {
-                      handleTogglePin();
-                    } else {
-                      setPinTitleInput(activeUserTimetable.title || '');
-                      setShowPinTitleModal(true);
-                    }
-                  }}
-                  disabled={pinLoading}
-                  className={`flex items-center space-x-1.5 text-xs font-bold py-1.5 px-3.5 rounded-lg transition shadow-xs cursor-pointer ${
-                    activeUserTimetable.isPinned
-                      ? 'bg-sky-100 text-sky-800 border border-sky-300 hover:bg-sky-200'
-                      : 'bg-amber-500 hover:bg-amber-600 text-white'
-                  }`}
-                >
-                  {activeUserTimetable.isPinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
-                  <span>{activeUserTimetable.isPinned ? 'Pinned to Profile' : 'Pin to Profile'}</span>
-                </button>
+                <>
+                  <Link
+                    to={`/timetables/${activeUserTimetable._id}`}
+                    className="flex items-center space-x-1.5 text-xs font-bold py-1.5 px-3.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white transition shadow-xs"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>Open Timetable Page</span>
+                  </Link>
+                  <button
+                    onClick={() => {
+                      if (activeUserTimetable.isPinned) {
+                        handleTogglePin();
+                      } else {
+                        setPinTitleInput(activeUserTimetable.title || '');
+                        setShowPinTitleModal(true);
+                      }
+                    }}
+                    disabled={pinLoading}
+                    className={`flex items-center space-x-1.5 text-xs font-bold py-1.5 px-3.5 rounded-lg transition shadow-xs cursor-pointer ${
+                      activeUserTimetable.isPinned
+                        ? 'bg-sky-100 text-sky-800 border border-sky-300 hover:bg-sky-200'
+                        : 'bg-amber-500 hover:bg-amber-600 text-white'
+                    }`}
+                  >
+                    {activeUserTimetable.isPinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
+                    <span>{activeUserTimetable.isPinned ? 'Pinned to Profile' : 'Pin to Profile'}</span>
+                  </button>
+                </>
               )}
 
               <button
