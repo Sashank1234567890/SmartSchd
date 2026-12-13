@@ -15,12 +15,35 @@ const { getOwnerFilter } = require('../middleware/auth');
  * @param {string|null} [ownerId] - Workspace owner ID (null for admin/global).
  * @returns {Promise<{ isValid: boolean, errors: Array<{code: string, message: string, details?: any}>, warnings: Array<{code: string, message: string, details?: any}> }>}
  */
-async function validatePreflight(sectionIds = null, ownerId = null) {
+async function validatePreflight(sectionIds = null, ownerId = null, preloaded = null) {
   const errors = [];
   const warnings = [];
   const ownerFilter = getOwnerFilter(ownerId);
 
-  const settings = await Settings.getSingleton(ownerId);
+  const sectionQuery = sectionIds && sectionIds.length > 0
+    ? { ...ownerFilter, _id: { $in: sectionIds } }
+    : ownerFilter;
+
+  const [settings, sections, allTeachers, allRooms, allSubjects] = preloaded
+    ? [
+        preloaded.settings,
+        preloaded.sections,
+        preloaded.teachers,
+        preloaded.rooms,
+        preloaded.allSubjects || (
+          (!sectionIds || sectionIds.length === 0) && preloaded.subjects
+            ? preloaded.subjects
+            : await Subject.find(ownerFilter).lean()
+        )
+      ]
+    : await Promise.all([
+        Settings.getSingleton(ownerId),
+        Section.find(sectionQuery).lean(),
+        Teacher.find(ownerFilter).lean(),
+        Room.find(ownerFilter).lean(),
+        Subject.find(ownerFilter).lean()
+      ]);
+
   const numDays = settings.workingDays.length;
   const nonBreakPeriods = settings.periods.filter(p => !p.isBreak);
   const totalWeeklyTeachingPeriods = numDays * nonBreakPeriods.length;
@@ -39,12 +62,6 @@ async function validatePreflight(sectionIds = null, ownerId = null) {
     }
   }
 
-  // Load target sections
-  const sectionQuery = sectionIds && sectionIds.length > 0
-    ? { ...ownerFilter, _id: { $in: sectionIds } }
-    : ownerFilter;
-  const sections = await Section.find(sectionQuery);
-
   if (sections.length === 0) {
     errors.push({
       code: 'E_NO_SECTIONS',
@@ -53,10 +70,21 @@ async function validatePreflight(sectionIds = null, ownerId = null) {
     return { isValid: false, errors, warnings };
   }
 
-  const allTeachers = await Teacher.find(ownerFilter);
   const teacherMap = new Map(allTeachers.map(t => [t._id.toString(), t]));
-
-  const allRooms = await Room.find(ownerFilter);
+  const subjectsBySection = new Map();
+  const subjectsByTeacher = new Map();
+  for (const sub of allSubjects) {
+    const secKey = sub.sectionId?.toString();
+    if (secKey) {
+      if (!subjectsBySection.has(secKey)) subjectsBySection.set(secKey, []);
+      subjectsBySection.get(secKey).push(sub);
+    }
+    const teaKey = sub.teacherId?.toString();
+    if (teaKey) {
+      if (!subjectsByTeacher.has(teaKey)) subjectsByTeacher.set(teaKey, []);
+      subjectsByTeacher.get(teaKey).push(sub);
+    }
+  }
 
   // Validate each section and its subjects
   for (const section of sections) {
@@ -68,7 +96,7 @@ async function validatePreflight(sectionIds = null, ownerId = null) {
       });
     }
 
-    const subjects = await Subject.find({ sectionId: section._id });
+    const subjects = subjectsBySection.get(section._id.toString()) || [];
     if (subjects.length === 0) {
       warnings.push({
         code: 'W_NO_SUBJECTS',
@@ -150,7 +178,7 @@ async function validatePreflight(sectionIds = null, ownerId = null) {
 
   // Workload Warnings for Teachers
   for (const teacher of allTeachers) {
-    const assignedSubjects = await Subject.find({ teacherId: teacher._id, ...ownerFilter });
+    const assignedSubjects = subjectsByTeacher.get(teacher._id.toString()) || [];
     const totalAssignedPeriods = assignedSubjects.reduce((sum, s) => sum + (s.weeklySessions * s.durationPeriods), 0);
 
     if (totalAssignedPeriods > teacher.maxWeeklyPeriods) {

@@ -27,11 +27,12 @@ async function prepareData(rawIds, ownerId = null) {
     sectionQuery = { ...ownerFilter, _id: { $in: rawIds } };
   }
 
-  const [settings, sections, teachers, rooms] = await Promise.all([
+  const [settings, sections, teachers, rooms, allRawSubjects] = await Promise.all([
     Settings.getSingleton(ownerId),
     Section.find(sectionQuery).lean(),
     Teacher.find(ownerFilter).lean(),
-    Room.find(ownerFilter).lean()
+    Room.find(ownerFilter).lean(),
+    Subject.find(ownerFilter).lean()
   ]);
 
   if (sections.length === 0) {
@@ -39,13 +40,23 @@ async function prepareData(rawIds, ownerId = null) {
   }
 
   const sectionIds = sections.map(s => s._id);
-  const rawSubjects = await Subject.find({ ...ownerFilter, sectionId: { $in: sectionIds } }).lean();
+  const sectionIdSet = new Set(sectionIds.map(id => id.toString()));
+  const rawSubjects = (Array.isArray(rawIds) && rawIds.length > 0)
+    ? allRawSubjects.filter(s => s.sectionId && sectionIdSet.has(s.sectionId.toString()))
+    : allRawSubjects;
+
   const subjects = rawSubjects.map(s => ({
     ...s,
     requiredRoomType: s.requiredRoomType || (s.type === 'Theory' ? 'Classroom' : 'Laboratory')
   }));
 
-  const pre = await validatePreflight(sectionIds, ownerId);
+  const pre = await validatePreflight(sectionIds, ownerId, {
+    settings,
+    sections,
+    teachers,
+    rooms,
+    allSubjects: allRawSubjects
+  });
   if (!pre.isValid) {
     throw new Error(`Preflight validation failed: ${pre.errors.map(e => e.message).join('; ')}`);
   }
@@ -94,13 +105,20 @@ router.use(requireAuth);
  */
 router.post('/auto', async (req, res) => {
   try {
+    const routeStartMs = Date.now();
     const { sectionIds: rawIds, title } = req.body || {};
     const { settings, sections, teachers, rooms, subjects, sectionIds } = await prepareData(rawIds, req.ownerId);
 
-    const algorithms = ['combined', 'greedy', 'backtracking', 'graph-coloring'];
+    const algorithms = ['combined', 'greedy', 'graph-coloring', 'backtracking'];
     const candidates = [];
 
     for (const algo of algorithms) {
+      const elapsedMs = Date.now() - routeStartMs;
+      const hasValidComplete = candidates.some(c => c.validationStatus === 'VALID_COMPLETE');
+      if (candidates.length > 0 && ((hasValidComplete && elapsedMs >= 3500) || elapsedMs >= 6500)) {
+        break;
+      }
+
       try {
         const binaryName = algo === 'backtracking' ? 'backtracking'
                          : algo === 'graph-coloring' ? 'graph-coloring'
@@ -109,10 +127,13 @@ router.post('/auto', async (req, res) => {
 
         if (!verifyBinaryExists(binaryName)) continue;
 
+        const remainingBudgetMs = Math.max(800, 6000 - (Date.now() - routeStartMs));
         const engineInput = {
           mode: 'schedule',
           algorithm: algo,
-          params: algo === 'backtracking' ? { timeLimitMs: 10000, nodeLimit: 500000 } : {},
+          params: algo === 'backtracking'
+            ? { timeLimitMs: Math.min(2000, remainingBudgetMs), nodeLimit: 100000 }
+            : {},
           settings,
           sections,
           teachers,
