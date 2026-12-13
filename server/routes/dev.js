@@ -303,7 +303,7 @@ router.get('/presets', (req, res) => {
   const presetFiles = [
     {
       id: 'preset_1_nit_delhi',
-      title: 'NIT Comprehensive (Engineering & Tech)',
+      title: 'Engineering & Technology University',
       category: 'Engineering & Technology',
       badge: '60 Sections • 61 Rooms • 328 Subjects',
       desc: 'Full university dataset: 7 branches (CSE, IT, AIDS, ECE, EE, ME, CE) with 4-year B.Tech, 2-year M.Tech, and 2-year Ph.D. Minimum 5 subjects per section.'
