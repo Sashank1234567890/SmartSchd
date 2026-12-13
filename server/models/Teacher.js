@@ -1,6 +1,12 @@
 const mongoose = require('mongoose');
 
 const teacherSchema = new mongoose.Schema({
+  ownerId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null,
+    index: true
+  },
   name: {
     type: String,
     required: [true, 'Teacher name is required'],
@@ -9,7 +15,6 @@ const teacherSchema = new mongoose.Schema({
   teacherCode: {
     type: String,
     required: [true, 'Teacher code is required'],
-    unique: true,
     trim: true,
     uppercase: true
   },
@@ -34,6 +39,8 @@ const teacherSchema = new mongoose.Schema({
 }, {
   timestamps: true
 });
+
+teacherSchema.index({ teacherCode: 1, ownerId: 1 }, { unique: true });
 
 const Teacher = mongoose.model('Teacher', teacherSchema);
 

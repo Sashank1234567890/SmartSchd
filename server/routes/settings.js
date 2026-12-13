@@ -1,11 +1,26 @@
 const express = require('express');
 const router = express.Router();
 const Settings = require('../models/Settings');
+const { requireAuth } = require('../middleware/auth');
+
+router.use(requireAuth);
 
 // GET /api/settings
 router.get('/', async (req, res, next) => {
   try {
-    const settings = await Settings.getSingleton();
+    const settings = await Settings.getSingleton(req.ownerId);
+    if (req.user.role !== 'admin') {
+      return res.json({
+        success: true,
+        data: {
+          _id: settings._id,
+          workingDays: settings.workingDays,
+          periods: settings.periods,
+          dayTimings: settings.dayTimings
+        },
+        error: null
+      });
+    }
     res.json({ success: true, data: settings, error: null });
   } catch (err) {
     next(err);
@@ -16,7 +31,7 @@ router.get('/', async (req, res, next) => {
 router.put('/', async (req, res, next) => {
   try {
     const { workingDays, periods, dayTimings, constraintConfig, engineDefaults } = req.body;
-    let settings = await Settings.getSingleton();
+    let settings = await Settings.getSingleton(req.ownerId);
 
     if (workingDays && Array.isArray(workingDays) && workingDays.length > 0) {
       settings.workingDays = workingDays;

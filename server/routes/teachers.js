@@ -3,10 +3,12 @@ const router = express.Router();
 const Teacher = require('../models/Teacher');
 const Subject = require('../models/Subject');
 const Settings = require('../models/Settings');
+const { requireAuth, getOwnerFilter } = require('../middleware/auth');
 
-// Helper to normalize availability matrix
-async function getNormalizedAvailability(availability) {
-  const settings = await Settings.getSingleton();
+router.use(requireAuth);
+
+async function getNormalizedAvailability(availability, ownerId) {
+  const settings = await Settings.getSingleton(ownerId);
   const D = settings.workingDays.length;
   const P = settings.periods.length;
 
@@ -26,12 +28,16 @@ async function getNormalizedAvailability(availability) {
 router.get('/', async (req, res, next) => {
   try {
     const { search } = req.query;
-    const filter = {};
+    const filter = { ...getOwnerFilter(req.ownerId) };
 
     if (search) {
-      filter.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { teacherCode: { $regex: search, $options: 'i' } }
+      filter.$and = [
+        {
+          $or: [
+            { name: { $regex: search, $options: 'i' } },
+            { teacherCode: { $regex: search, $options: 'i' } }
+          ]
+        }
       ];
     }
 
@@ -45,7 +51,7 @@ router.get('/', async (req, res, next) => {
 // GET /api/teachers/:id
 router.get('/:id', async (req, res, next) => {
   try {
-    const teacher = await Teacher.findById(req.params.id);
+    const teacher = await Teacher.findOne({ _id: req.params.id, ...getOwnerFilter(req.ownerId) });
     if (!teacher) {
       return res.status(404).json({
         success: false,
@@ -63,9 +69,10 @@ router.get('/:id', async (req, res, next) => {
 router.post('/', async (req, res, next) => {
   try {
     const { name, teacherCode, teachableSubjectCodes, availability, maxWeeklyPeriods, preferredSlots } = req.body;
-    const normalizedAvailability = await getNormalizedAvailability(availability);
+    const normalizedAvailability = await getNormalizedAvailability(availability, req.ownerId);
 
     const teacher = await Teacher.create({
+      ownerId: req.ownerId,
       name,
       teacherCode,
       teachableSubjectCodes: Array.isArray(teachableSubjectCodes) ? teachableSubjectCodes : [],
@@ -107,11 +114,11 @@ router.put('/:id', async (req, res, next) => {
       updateData.preferredSlots = Array.isArray(preferredSlots) ? preferredSlots : [];
     }
     if (availability) {
-      updateData.availability = await getNormalizedAvailability(availability);
+      updateData.availability = await getNormalizedAvailability(availability, req.ownerId);
     }
 
-    const teacher = await Teacher.findByIdAndUpdate(
-      req.params.id,
+    const teacher = await Teacher.findOneAndUpdate(
+      { _id: req.params.id, ...getOwnerFilter(req.ownerId) },
       updateData,
       { new: true, runValidators: true }
     );
@@ -147,7 +154,8 @@ router.put('/:id', async (req, res, next) => {
 // DELETE /api/teachers/:id
 router.delete('/:id', async (req, res, next) => {
   try {
-    const teacher = await Teacher.findById(req.params.id);
+    const ownerFilter = getOwnerFilter(req.ownerId);
+    const teacher = await Teacher.findOne({ _id: req.params.id, ...ownerFilter });
     if (!teacher) {
       return res.status(404).json({
         success: false,
@@ -156,8 +164,7 @@ router.delete('/:id', async (req, res, next) => {
       });
     }
 
-    // Reference check per PART B Section 3: Deleting a record referenced elsewhere returns HTTP 409
-    const assignedCount = await Subject.countDocuments({ teacherId: req.params.id });
+    const assignedCount = await Subject.countDocuments({ teacherId: req.params.id, ...ownerFilter });
     if (assignedCount > 0) {
       return res.status(409).json({
         success: false,
@@ -170,7 +177,7 @@ router.delete('/:id', async (req, res, next) => {
       });
     }
 
-    await Teacher.findByIdAndDelete(req.params.id);
+    await Teacher.deleteOne({ _id: req.params.id, ...ownerFilter });
     res.json({ success: true, data: { message: `Teacher '${teacher.name}' deleted successfully.` }, error: null });
   } catch (err) {
     next(err);

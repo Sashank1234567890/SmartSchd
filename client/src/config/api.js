@@ -1,27 +1,19 @@
 import axios from 'axios';
 
-/**
- * Resolves the Backend API Base URL with prioritized fallback:
- * 1. User manual override stored in localStorage (allows runtime configuration on Vercel)
- * 2. import.meta.env.VITE_API_URL
- * 3. import.meta.env.VITEAPIURL (support for Vercel env variable without underscore)
- * 4. import.meta.env.VITE_BACKEND_URL
- * 5. Default Vercel production server: 'https://smartschd-server.vercel.app'
- */
 export const DEFAULT_API_URL = 'https://smartschd-server.vercel.app';
 
 export function getApiBaseUrl() {
   if (typeof window !== 'undefined') {
-    const local = localStorage.getItem('VITE_API_URL') || 
-                  localStorage.getItem('VITEAPIURL') || 
+    const local = localStorage.getItem('VITE_API_URL') ||
+                  localStorage.getItem('VITEAPIURL') ||
                   localStorage.getItem('BACKEND_URL');
     if (local && local.trim()) {
       return local.trim().replace(/\/+$/, '');
     }
   }
 
-  const envUrl = import.meta.env.VITE_API_URL || 
-                 import.meta.env.VITEAPIURL || 
+  const envUrl = import.meta.env.VITE_API_URL ||
+                 import.meta.env.VITEAPIURL ||
                  import.meta.env.VITE_BACKEND_URL;
 
   if (envUrl && typeof envUrl === 'string' && envUrl.trim()) {
@@ -54,5 +46,34 @@ export const API = getApiBaseUrl();
 
 // Set default baseURL for all Axios HTTP requests across the app
 axios.defaults.baseURL = API;
+
+// Attach JWT token automatically on every request
+axios.interceptors.request.use((config) => {
+  if (typeof window !== 'undefined') {
+    const token = localStorage.getItem('smartsched_token');
+    if (token) {
+      config.headers = config.headers || {};
+      config.headers.Authorization = `Bearer ${token}`;
+    }
+  }
+  return config;
+});
+
+// Handle expired/invalid tokens cleanly
+axios.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const status = error?.response?.status;
+    const url = error?.config?.url || '';
+    if (status === 401 && !url.includes('/api/auth/login') && !url.includes('/api/auth/register')) {
+      if (typeof window !== 'undefined') {
+        localStorage.removeItem('smartsched_token');
+        localStorage.removeItem('smartsched_user');
+        window.dispatchEvent(new CustomEvent('smartsched:unauthorized'));
+      }
+    }
+    return Promise.reject(error);
+  }
+);
 
 export default API;

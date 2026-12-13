@@ -11,7 +11,10 @@ import {
   AlertTriangle, 
   ArrowRight, 
   RefreshCw,
-  Cpu
+  Cpu,
+  BarChart3,
+  Pin,
+  UserCheck
 } from 'lucide-react';
 
 export default function Dashboard() {
@@ -22,18 +25,20 @@ export default function Dashboard() {
     teachers: [],
     subjects: [],
     settings: null,
-    preflight: null
+    preflight: null,
+    adminOverview: null
   });
 
   const loadDashboard = async () => {
     setLoading(true);
     try {
-      const [secRes, roomRes, teachRes, subRes, setRes] = await Promise.all([
+      const [secRes, roomRes, teachRes, subRes, setRes, adminRes] = await Promise.all([
         axios.get('/api/sections'),
         axios.get('/api/rooms'),
         axios.get('/api/teachers'),
         axios.get('/api/subjects'),
-        axios.get('/api/settings')
+        axios.get('/api/settings'),
+        axios.get('/api/admin/overview').catch(() => ({ data: { data: null } }))
       ]);
 
       const sections = secRes.data.data || [];
@@ -41,6 +46,7 @@ export default function Dashboard() {
       const teachers = teachRes.data.data || [];
       const subjects = subRes.data.data || [];
       const settings = setRes.data.data || null;
+      const adminOverview = adminRes.data?.data || null;
 
       let preflight = null;
       if (sections.length > 0) {
@@ -60,7 +66,8 @@ export default function Dashboard() {
         teachers,
         subjects,
         settings,
-        preflight
+        preflight,
+        adminOverview
       });
     } catch (err) {
       console.error('Failed to load dashboard:', err);
@@ -141,6 +148,40 @@ export default function Dashboard() {
           <span className="text-[11px] text-slate-400">{totalRequiredPeriods} teaching periods</span>
         </div>
       </div>
+
+      {/* Admin Platform Activity Overview */}
+      {data.adminOverview && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+          <div className="bg-white border border-slate-200 p-4 rounded-xl shadow-xs flex items-center justify-between">
+            <div>
+              <span className="text-[11px] text-slate-500 font-semibold uppercase">Registered Users</span>
+              <p className="text-xl font-bold text-slate-900 mt-0.5">{data.adminOverview.totalUsers}</p>
+            </div>
+            <UserCheck className="w-5 h-5 text-sky-600" />
+          </div>
+          <div className="bg-white border border-slate-200 p-4 rounded-xl shadow-xs flex items-center justify-between">
+            <div>
+              <span className="text-[11px] text-slate-500 font-semibold uppercase">Pinned Timetables</span>
+              <p className="text-xl font-bold text-slate-900 mt-0.5">{data.adminOverview.totalPinned}</p>
+            </div>
+            <Pin className="w-5 h-5 text-amber-500" />
+          </div>
+          <Link to="/generate" className="bg-white border border-slate-200 hover:border-sky-300 p-4 rounded-xl shadow-xs flex items-center justify-between transition">
+            <div>
+              <span className="text-[11px] text-slate-500 font-semibold uppercase">Algorithm Runs</span>
+              <p className="text-xl font-bold text-sky-700 mt-0.5">{data.adminOverview.totalRuns}</p>
+            </div>
+            <Cpu className="w-5 h-5 text-sky-600" />
+          </Link>
+          <Link to="/comparisons" className="bg-white border border-slate-200 hover:border-indigo-300 p-4 rounded-xl shadow-xs flex items-center justify-between transition">
+            <div>
+              <span className="text-[11px] text-slate-500 font-semibold uppercase">Benchmarks</span>
+              <p className="text-xl font-bold text-indigo-700 mt-0.5">{data.adminOverview.totalComparisons}</p>
+            </div>
+            <BarChart3 className="w-5 h-5 text-indigo-600" />
+          </Link>
+        </div>
+      )}
 
       {/* Pre-Flight Health & Status Card */}
       <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-xs">

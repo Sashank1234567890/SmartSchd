@@ -5,7 +5,7 @@ let isConnected = false;
 async function connectDB() {
   const uri = process.env.MONGODB_URI;
   if (!uri) {
-    const errorMsg = 'FATAL: MONGODB_URI environment variable is missing in .env. Cannot start SmartSched.';
+    const errorMsg = 'FATAL: MONGODB_URI environment variable is missing. Set it in .env or hosting environment variables.';
     console.error(errorMsg);
     throw new Error(errorMsg);
   }
@@ -17,6 +17,8 @@ async function connectDB() {
     });
     isConnected = true;
     console.log(`MongoDB Connected: ${conn.connection.host} | Database: ${conn.connection.name}`);
+    const { ensureAuthSetup } = require('../utils/seedAdmin');
+    await ensureAuthSetup();
     return conn;
   } catch (error) {
     isConnected = false;

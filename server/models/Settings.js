@@ -42,6 +42,12 @@ const defaultDayTimings = [
 ];
 
 const settingsSchema = new mongoose.Schema({
+  ownerId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null,
+    index: true
+  },
   workingDays: {
     type: [String],
     default: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']
@@ -73,10 +79,14 @@ const settingsSchema = new mongoose.Schema({
   timestamps: true
 });
 
-settingsSchema.statics.getSingleton = async function() {
-  let doc = await this.findOne();
+settingsSchema.statics.getSingleton = async function(ownerId = null) {
+  const filter = ownerId
+    ? { ownerId }
+    : { $or: [{ ownerId: null }, { ownerId: { $exists: false } }] };
+  let doc = await this.findOne(filter);
   if (!doc) {
     doc = await this.create({
+      ownerId: ownerId || null,
       workingDays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
       periods: defaultPeriods,
       dayTimings: defaultDayTimings,

@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 
 const algorithmRunSchema = new mongoose.Schema({
+  ownerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null, index: true },
   algorithm: { type: String, required: true },
   parameters: { type: Object, default: {} },
   inputHash: { type: String, required: true },

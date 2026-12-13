@@ -3,10 +3,12 @@ const router = express.Router();
 const Subject = require('../models/Subject');
 const Teacher = require('../models/Teacher');
 const Section = require('../models/Section');
+const { requireAuth, getOwnerFilter } = require('../middleware/auth');
 
-// Helper to check A4: Teachable subjects qualification
-async function checkTeacherQualification(teacherId, subjectCode) {
-  const teacher = await Teacher.findById(teacherId);
+router.use(requireAuth);
+
+async function checkTeacherQualification(teacherId, subjectCode, ownerFilter) {
+  const teacher = await Teacher.findOne({ _id: teacherId, ...ownerFilter });
   if (!teacher) {
     return {
       qualified: false,
@@ -33,16 +35,20 @@ async function checkTeacherQualification(teacherId, subjectCode) {
 router.get('/', async (req, res, next) => {
   try {
     const { search, sectionId, teacherId, type } = req.query;
-    const filter = {};
+    const filter = { ...getOwnerFilter(req.ownerId) };
 
     if (sectionId) filter.sectionId = sectionId;
     if (teacherId) filter.teacherId = teacherId;
     if (type) filter.type = type;
 
     if (search) {
-      filter.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { code: { $regex: search, $options: 'i' } }
+      filter.$and = [
+        {
+          $or: [
+            { name: { $regex: search, $options: 'i' } },
+            { code: { $regex: search, $options: 'i' } }
+          ]
+        }
       ];
     }
 
@@ -60,7 +66,7 @@ router.get('/', async (req, res, next) => {
 // GET /api/subjects/:id
 router.get('/:id', async (req, res, next) => {
   try {
-    const subject = await Subject.findById(req.params.id)
+    const subject = await Subject.findOne({ _id: req.params.id, ...getOwnerFilter(req.ownerId) })
       .populate('teacherId', 'name teacherCode teachableSubjectCodes')
       .populate('sectionId', 'name department studentCount');
 
@@ -80,6 +86,7 @@ router.get('/:id', async (req, res, next) => {
 // POST /api/subjects
 router.post('/', async (req, res, next) => {
   try {
+    const ownerFilter = getOwnerFilter(req.ownerId);
     const {
       name,
       code,
@@ -94,8 +101,7 @@ router.post('/', async (req, res, next) => {
 
     const upperCode = code ? code.trim().toUpperCase() : '';
 
-    // Check Section existence
-    const section = await Section.findById(sectionId);
+    const section = await Section.findOne({ _id: sectionId, ...ownerFilter });
     if (!section) {
       return res.status(404).json({
         success: false,
@@ -104,8 +110,7 @@ router.post('/', async (req, res, next) => {
       });
     }
 
-    // Check A4: Teacher qualification
-    const qualCheck = await checkTeacherQualification(teacherId, upperCode);
+    const qualCheck = await checkTeacherQualification(teacherId, upperCode, ownerFilter);
     if (!qualCheck.qualified) {
       const statusCode = qualCheck.error.code === 'E_TEACHER_NOT_QUALIFIED' ? 422 : 404;
       return res.status(statusCode).json({
@@ -115,10 +120,10 @@ router.post('/', async (req, res, next) => {
       });
     }
 
-    // Default duration: 1 for Theory, 2 for Practical/Lab if not explicitly passed
     const effectiveDuration = durationPeriods || (type === 'Theory' ? 1 : 2);
 
     const subject = await Subject.create({
+      ownerId: req.ownerId,
       name,
       code: upperCode,
       type,
@@ -160,7 +165,8 @@ router.post('/', async (req, res, next) => {
 // PUT /api/subjects/:id
 router.put('/:id', async (req, res, next) => {
   try {
-    const existing = await Subject.findById(req.params.id);
+    const ownerFilter = getOwnerFilter(req.ownerId);
+    const existing = await Subject.findOne({ _id: req.params.id, ...ownerFilter });
     if (!existing) {
       return res.status(404).json({
         success: false,
@@ -184,9 +190,8 @@ router.put('/:id', async (req, res, next) => {
     const targetCode = code ? code.trim().toUpperCase() : existing.code;
     const targetTeacherId = teacherId || existing.teacherId;
 
-    // Check A4 if code or teacher is modified
     if (code || teacherId) {
-      const qualCheck = await checkTeacherQualification(targetTeacherId, targetCode);
+      const qualCheck = await checkTeacherQualification(targetTeacherId, targetCode, ownerFilter);
       if (!qualCheck.qualified) {
         const statusCode = qualCheck.error.code === 'E_TEACHER_NOT_QUALIFIED' ? 422 : 404;
         return res.status(statusCode).json({
@@ -197,8 +202,8 @@ router.put('/:id', async (req, res, next) => {
       }
     }
 
-    const updated = await Subject.findByIdAndUpdate(
-      req.params.id,
+    const updated = await Subject.findOneAndUpdate(
+      { _id: req.params.id, ...ownerFilter },
       {
         name,
         code: targetCode,
@@ -241,7 +246,8 @@ router.put('/:id', async (req, res, next) => {
 // DELETE /api/subjects/:id
 router.delete('/:id', async (req, res, next) => {
   try {
-    const subject = await Subject.findById(req.params.id);
+    const ownerFilter = getOwnerFilter(req.ownerId);
+    const subject = await Subject.findOne({ _id: req.params.id, ...ownerFilter });
     if (!subject) {
       return res.status(404).json({
         success: false,
@@ -250,7 +256,7 @@ router.delete('/:id', async (req, res, next) => {
       });
     }
 
-    await Subject.findByIdAndDelete(req.params.id);
+    await Subject.deleteOne({ _id: req.params.id, ...ownerFilter });
     res.json({ success: true, data: { message: `Subject '${subject.code}' deleted successfully.` }, error: null });
   } catch (err) {
     next(err);

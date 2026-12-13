@@ -1,6 +1,12 @@
 const mongoose = require('mongoose');
 
 const roomSchema = new mongoose.Schema({
+  ownerId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null,
+    index: true
+  },
   name: {
     type: String,
     required: [true, 'Room name is required'],
@@ -9,7 +15,6 @@ const roomSchema = new mongoose.Schema({
   roomNumber: {
     type: String,
     required: [true, 'Room number is required'],
-    unique: true,
     trim: true
   },
   type: {
@@ -46,6 +51,8 @@ const roomSchema = new mongoose.Schema({
 }, {
   timestamps: true
 });
+
+roomSchema.index({ roomNumber: 1, ownerId: 1 }, { unique: true });
 
 const Room = mongoose.model('Room', roomSchema);
 

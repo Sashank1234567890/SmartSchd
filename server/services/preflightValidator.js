@@ -4,19 +4,23 @@ const Room = require('../models/Room');
 const Subject = require('../models/Subject');
 const Settings = require('../models/Settings');
 
+const { getOwnerFilter } = require('../middleware/auth');
+
 /**
  * Validates scheduling inputs before running any algorithm.
  * Errors block execution with HTTP 422.
  * Warnings inform the user about potential capacity or workload tightness.
  *
  * @param {string[]} [sectionIds] - Optional array of section IDs to validate. If omitted, validates all sections.
+ * @param {string|null} [ownerId] - Workspace owner ID (null for admin/global).
  * @returns {Promise<{ isValid: boolean, errors: Array<{code: string, message: string, details?: any}>, warnings: Array<{code: string, message: string, details?: any}> }>}
  */
-async function validatePreflight(sectionIds = null) {
+async function validatePreflight(sectionIds = null, ownerId = null) {
   const errors = [];
   const warnings = [];
+  const ownerFilter = getOwnerFilter(ownerId);
 
-  const settings = await Settings.getSingleton();
+  const settings = await Settings.getSingleton(ownerId);
   const numDays = settings.workingDays.length;
   const nonBreakPeriods = settings.periods.filter(p => !p.isBreak);
   const totalWeeklyTeachingPeriods = numDays * nonBreakPeriods.length;
@@ -36,7 +40,9 @@ async function validatePreflight(sectionIds = null) {
   }
 
   // Load target sections
-  const sectionQuery = sectionIds && sectionIds.length > 0 ? { _id: { $in: sectionIds } } : {};
+  const sectionQuery = sectionIds && sectionIds.length > 0
+    ? { ...ownerFilter, _id: { $in: sectionIds } }
+    : ownerFilter;
   const sections = await Section.find(sectionQuery);
 
   if (sections.length === 0) {
@@ -47,10 +53,10 @@ async function validatePreflight(sectionIds = null) {
     return { isValid: false, errors, warnings };
   }
 
-  const allTeachers = await Teacher.find();
+  const allTeachers = await Teacher.find(ownerFilter);
   const teacherMap = new Map(allTeachers.map(t => [t._id.toString(), t]));
 
-  const allRooms = await Room.find();
+  const allRooms = await Room.find(ownerFilter);
 
   // Validate each section and its subjects
   for (const section of sections) {
@@ -144,7 +150,7 @@ async function validatePreflight(sectionIds = null) {
 
   // Workload Warnings for Teachers
   for (const teacher of allTeachers) {
-    const assignedSubjects = await Subject.find({ teacherId: teacher._id });
+    const assignedSubjects = await Subject.find({ teacherId: teacher._id, ...ownerFilter });
     const totalAssignedPeriods = assignedSubjects.reduce((sum, s) => sum + (s.weeklySessions * s.durationPeriods), 0);
 
     if (totalAssignedPeriods > teacher.maxWeeklyPeriods) {

@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
+import { Link } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
 import { 
   Users, 
   Building, 
@@ -107,6 +109,7 @@ const SAMPLE_IMPORT_JSON = JSON.stringify({
 }, null, 2);
 
 export default function DataManagement() {
+  const { isAdmin } = useAuth();
   const [activeTab, setActiveTab] = useState('sections');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -337,6 +340,24 @@ export default function DataManagement() {
             <h4 className="font-semibold">Failed to fetch data</h4>
             <p className="text-xs text-red-700 mt-0.5">{error}</p>
           </div>
+        </div>
+      )}
+
+      {/* User Generate CTA Banner */}
+      {!isAdmin && sections.length > 0 && subjects.length > 0 && (
+        <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center space-x-2.5 text-xs text-emerald-900">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>
+              Your data is ready (<strong>{sections.length}</strong> sections, <strong>{rooms.length}</strong> rooms, <strong>{teachers.length}</strong> faculty, <strong>{subjects.length}</strong> courses).
+            </span>
+          </div>
+          <Link
+            to="/timetables"
+            className="inline-flex items-center justify-center px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-xs transition shrink-0"
+          >
+            Generate Timetable →
+          </Link>
         </div>
       )}
 
@@ -576,7 +597,9 @@ export default function DataManagement() {
                     Clear Generated Timetables Only (Recommended)
                   </div>
                   <div className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
-                    Deletes all previously generated timetables and algorithm comparison benchmark runs. Keeps your sections, rooms, teachers, and subjects intact.
+                    {isAdmin
+                      ? 'Deletes all previously generated timetables and algorithm comparison benchmark runs. Keeps your sections, rooms, teachers, and subjects intact.'
+                      : 'Deletes unpinned draft timetables. Your pinned timetables in Profile and your academic data remain safe.'}
                   </div>
                 </div>
               </label>

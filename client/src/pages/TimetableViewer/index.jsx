@@ -1,12 +1,16 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import axios from 'axios';
+import { useSearchParams, Link } from 'react-router-dom';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { 
-  Table2, Download, FileText, Loader2, RefreshCw, Eye, Building, User, DoorOpen, 
-  ArrowLeftRight, CheckCircle2, AlertTriangle, Undo2, History, Clock, Files, Printer
+import {
+  Table2, Download, FileText, Loader2, RefreshCw, Eye, Building, User, DoorOpen,
+  ArrowLeftRight, CheckCircle2, AlertTriangle, Undo2, History, Clock, Files,
+  Pin, PinOff, Sparkles, Database
 } from 'lucide-react';
 import { API } from '../../config/api';
+import { useAuth } from '../../context/AuthContext';
+
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const ALGS = [
   { value: 'combined', label: 'Combined (Graph + Backtracking)' },
@@ -28,14 +32,27 @@ const WED_PERIOD_TIMES = [
 ];
 
 export default function TimetableViewer() {
+  const { isAdmin } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedTimetableId = searchParams.get('id');
+
+  // Working workspace entities
   const [sections, setSections] = useState([]);
   const [teachers, setTeachers] = useState([]);
   const [subjects, setSubjects] = useState([]);
   const [rooms, setRooms] = useState([]);
-  const [targetScope, setTargetScope] = useState('ALL'); // 'ALL' = Whole College
-  const [algorithm, setAlgorithm] = useState('greedy');
+  const [numDays, setNumDays] = useState(5);
+  const [periodLabels, setPeriodLabels] = useState([]);
+  const [dayTimings, setDayTimings] = useState([]);
 
-  // Filter views for display:
+  // Optional snapshot entities (used when viewing a pinned/saved user timetable)
+  const [activeSnapshot, setActiveSnapshot] = useState(null);
+
+  const [targetScope, setTargetScope] = useState('ALL');
+  const [algorithm, setAlgorithm] = useState('combined'); // Admin-only
+  const [customTitle, setCustomTitle] = useState('');
+
+  // Filter views for display
   const [viewMode, setViewMode] = useState('section'); // 'section' | 'teacher' | 'room'
   const [selectedBranchId, setSelectedBranchId] = useState('');
   const [selectedTeacherId, setSelectedTeacherId] = useState('');
@@ -46,71 +63,121 @@ export default function TimetableViewer() {
   const [schedule, setSchedule] = useState(null);
   const [originalAssignments, setOriginalAssignments] = useState(null);
   const [error, setError] = useState(null);
-  const [numDays, setNumDays] = useState(5);
-  const [periodLabels, setPeriodLabels] = useState([]);
-  const [dayTimings, setDayTimings] = useState([]);
 
-  // Saved runs history
+  // Admin saved runs vs User saved timetables
   const [savedRuns, setSavedRuns] = useState([]);
   const [selectedRunId, setSelectedRunId] = useState('');
 
+  const [userTimetables, setUserTimetables] = useState([]);
+  const [activeUserTimetable, setActiveUserTimetable] = useState(null);
+  const [pinLoading, setPinLoading] = useState(false);
+  const [showPinTitleModal, setShowPinTitleModal] = useState(false);
+  const [pinTitleInput, setPinTitleInput] = useState('');
+
   // Interactive Swap & Live Validation states
-  const [selectedSlot, setSelectedSlot] = useState(null); // { period, day, assignment }
-  const [swapAlert, setSwapAlert] = useState(null); // { type: 'success' | 'error' | 'info', message }
+  const [selectedSlot, setSelectedSlot] = useState(null);
+  const [swapAlert, setSwapAlert] = useState(null);
   const [validatingSwap, setValidatingSwap] = useState(false);
 
+  const applySettingsObj = (s) => {
+    if (!s) return;
+    if (s.workingDays) setNumDays(s.workingDays.length);
+    if (s.dayTimings) setDayTimings(s.dayTimings);
+    if (s.periods) {
+      setPeriodLabels(s.periods.map((p, i) => ({
+        label: p.label || `Period ${i + 1}`,
+        start: p.start || '',
+        end: p.end || '',
+        timeRange: p.start && p.end ? `${p.start} – ${p.end}` : '',
+        isBreak: !!p.isBreak,
+        breakType: p.breakType
+      })));
+    }
+  };
+
+  const applyEntitySelections = (secs, teas, rms) => {
+    if (secs.length > 0) setSelectedBranchId(prev => (secs.some(s => s._id === prev) ? prev : secs[0]._id));
+    if (teas.length > 0) setSelectedTeacherId(prev => (teas.some(t => t._id === prev) ? prev : teas[0]._id));
+    if (rms.length > 0) setSelectedRoomId(prev => (rms.some(r => r._id === prev) ? prev : rms[0]._id));
+  };
+
+  // Effective entities: snapshot if viewing a saved user timetable with snapshot, else workspace entities
+  const effectiveSections = activeSnapshot?.sections?.length ? activeSnapshot.sections : sections;
+  const effectiveTeachers = activeSnapshot?.teachers?.length ? activeSnapshot.teachers : teachers;
+  const effectiveRooms = activeSnapshot?.rooms?.length ? activeSnapshot.rooms : rooms;
+  const effectiveSubjects = activeSnapshot?.subjects?.length ? activeSnapshot.subjects : subjects;
+
+  const loadUserTimetableById = async (id, fallbackSettings = null) => {
+    try {
+      const res = await axios.get(`${API}/api/timetables/my/${id}`);
+      const tt = res.data.data;
+      if (!tt) return;
+      setActiveUserTimetable(tt);
+      setSchedule({
+        schedule: { assignments: tt.assignments || [], unscheduled: tt.unscheduled || [] },
+        validation: { validationStatus: tt.validationStatus || 'VALID_COMPLETE' },
+        summary: tt.summary
+      });
+      setOriginalAssignments(JSON.parse(JSON.stringify(tt.assignments || [])));
+      if (tt.snapshot && tt.snapshot.sections?.length) {
+        setActiveSnapshot(tt.snapshot);
+        applySettingsObj(tt.snapshot.settings || fallbackSettings);
+        applyEntitySelections(tt.snapshot.sections || [], tt.snapshot.teachers || [], tt.snapshot.rooms || []);
+      } else {
+        setActiveSnapshot(null);
+      }
+    } catch (err) {
+      setError(err.response?.data?.error?.message || err.message || 'Could not load timetable');
+    }
+  };
+
   useEffect(() => {
-    Promise.all([
+    const requests = [
       axios.get(`${API}/api/sections`),
       axios.get(`${API}/api/teachers`),
       axios.get(`${API}/api/subjects`),
       axios.get(`${API}/api/rooms`),
       axios.get(`${API}/api/settings`),
-      axios.get(`${API}/api/timetables/runs`)
-    ]).then(([secR, teaR, subR, rmR, setR, runR]) => {
+      isAdmin ? axios.get(`${API}/api/timetables/runs`) : axios.get(`${API}/api/timetables/my`)
+    ];
+
+    Promise.all(requests).then(async ([secR, teaR, subR, rmR, setR, listR]) => {
       const secs = secR.data.data || [];
       const teas = teaR.data.data || [];
       const rms = rmR.data.data || [];
-      const runs = runR.data.data || [];
+      const s = setR.data.data;
 
       setSections(secs);
       setTeachers(teas);
       setSubjects(subR.data.data || []);
       setRooms(rms);
-      setSavedRuns(runs);
+      applySettingsObj(s);
+      applyEntitySelections(secs, teas, rms);
 
-      if (secs.length > 0) setSelectedBranchId(secs[0]._id);
-      if (teas.length > 0) setSelectedTeacherId(teas[0]._id);
-      if (rms.length > 0) setSelectedRoomId(rms[0]._id);
-
-      const s = setR.data.data;
-      if (s?.workingDays) setNumDays(s.workingDays.length);
-      if (s?.dayTimings) setDayTimings(s.dayTimings);
-      if (s?.periods) {
-        setPeriodLabels(s.periods.map((p, i) => ({
-          label: p.label || `Period ${i + 1}`,
-          start: p.start || '',
-          end: p.end || '',
-          timeRange: p.start && p.end ? `${p.start} – ${p.end}` : '',
-          isBreak: !!p.isBreak,
-          breakType: p.breakType
-        })));
-      }
-
-      // If there are existing runs with assignments, load the most recent one automatically!
-      const validRuns = runs.filter(r => r.assignments && r.assignments.length > 0);
-      if (validRuns.length > 0) {
-        const latest = validRuns[0];
-        setSelectedRunId(latest._id);
-        if (latest.algorithm) setAlgorithm(latest.algorithm);
-        setSchedule({
-          schedule: { assignments: latest.assignments, unscheduled: latest.unscheduled || [] },
-          validation: { validationStatus: latest.validationStatus }
-        });
-        setOriginalAssignments(JSON.parse(JSON.stringify(latest.assignments)));
+      if (isAdmin) {
+        const runs = listR.data.data || [];
+        setSavedRuns(runs);
+        const validRuns = runs.filter(r => r.assignments && r.assignments.length > 0);
+        if (validRuns.length > 0) {
+          const latest = validRuns[0];
+          setSelectedRunId(latest._id);
+          if (latest.algorithm) setAlgorithm(latest.algorithm);
+          setSchedule({
+            schedule: { assignments: latest.assignments, unscheduled: latest.unscheduled || [] },
+            validation: { validationStatus: latest.validationStatus }
+          });
+          setOriginalAssignments(JSON.parse(JSON.stringify(latest.assignments)));
+        }
+      } else {
+        const list = listR.data.data || [];
+        setUserTimetables(list);
+        const targetId = requestedTimetableId || (list[0]?._id || null);
+        if (targetId) {
+          await loadUserTimetableById(targetId, s);
+        }
       }
     }).catch(() => {});
-  }, []);
+  }, [isAdmin, requestedTimetableId]);
 
   const handleLoadSavedRun = (runId) => {
     setSelectedRunId(runId);
@@ -129,11 +196,13 @@ export default function TimetableViewer() {
     }
   };
 
-  const handleGenerate = async () => {
+  // Admin Generate (specific algorithm)
+  const handleAdminGenerate = async () => {
     setLoading(true);
     setError(null);
     setSelectedSlot(null);
     setSwapAlert(null);
+    setActiveSnapshot(null);
     try {
       const sectionIds = targetScope === 'ALL' ? [] : [targetScope];
       const res = await axios.post(`${API}/api/generate/${algorithm}`, {
@@ -143,7 +212,6 @@ export default function TimetableViewer() {
       setSchedule(res.data.data);
       setOriginalAssignments(JSON.parse(JSON.stringify(res.data.data.schedule?.assignments || [])));
 
-      // Refresh runs list
       const runR = await axios.get(`${API}/api/timetables/runs`);
       setSavedRuns(runR.data.data || []);
       if (res.data.data.algorithmRunId) {
@@ -156,30 +224,102 @@ export default function TimetableViewer() {
     }
   };
 
-  // Lookup maps
+  // User Generate (auto-picks best timetable, hides algorithm details)
+  const handleUserGenerate = async () => {
+    setLoading(true);
+    setError(null);
+    setSelectedSlot(null);
+    setSwapAlert(null);
+    try {
+      const sectionIds = targetScope === 'ALL' ? [] : [targetScope];
+      const res = await axios.post(`${API}/api/generate/auto`, {
+        sectionIds,
+        title: customTitle.trim() || undefined
+      });
+      const tt = res.data.data;
+      setActiveUserTimetable({
+        _id: tt.timetableId,
+        title: tt.title,
+        isPinned: tt.isPinned,
+        validationStatus: tt.validationStatus,
+        summary: tt.summary,
+        createdAt: tt.createdAt
+      });
+      setSchedule({
+        schedule: { assignments: tt.assignments || [], unscheduled: tt.unscheduled || [] },
+        validation: { validationStatus: tt.validationStatus },
+        summary: tt.summary
+      });
+      setOriginalAssignments(JSON.parse(JSON.stringify(tt.assignments || [])));
+
+      if (tt.snapshot && tt.snapshot.sections?.length) {
+        setActiveSnapshot(tt.snapshot);
+        applySettingsObj(tt.snapshot.settings);
+        applyEntitySelections(tt.snapshot.sections || [], tt.snapshot.teachers || [], tt.snapshot.rooms || []);
+      }
+
+      const listR = await axios.get(`${API}/api/timetables/my`);
+      setUserTimetables(listR.data.data || []);
+      setSearchParams({ id: tt.timetableId }, { replace: true });
+      setCustomTitle('');
+    } catch (err) {
+      setError(err.response?.data?.error?.message || err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleTogglePin = async (titleOverride = null) => {
+    if (!activeUserTimetable?._id) return;
+    setPinLoading(true);
+    try {
+      const nextPinned = !activeUserTimetable.isPinned;
+      const payload = { isPinned: nextPinned };
+      if (titleOverride && titleOverride.trim()) {
+        payload.title = titleOverride.trim();
+      }
+      const res = await axios.patch(`${API}/api/timetables/my/${activeUserTimetable._id}/pin`, payload);
+      const updated = res.data.data;
+      setActiveUserTimetable(updated);
+      setUserTimetables(prev => prev.map(t => t._id === updated._id ? updated : t));
+      setShowPinTitleModal(false);
+      setSwapAlert({
+        type: 'success',
+        message: updated.isPinned
+          ? `Timetable "${updated.title}" pinned to your Profile!`
+          : `Timetable unpinned from your Profile.`
+      });
+    } catch (err) {
+      setError(err.response?.data?.error?.message || err.message);
+    } finally {
+      setPinLoading(false);
+    }
+  };
+
+  // Lookup maps using effective entities (snapshot or workspace)
   const subjectMap = useMemo(() => {
     const m = {};
-    subjects.forEach(s => { m[s._id] = s; });
+    effectiveSubjects.forEach(s => { m[s._id] = s; });
     return m;
-  }, [subjects]);
+  }, [effectiveSubjects]);
 
   const teacherMap = useMemo(() => {
     const m = {};
-    teachers.forEach(t => { m[t._id] = t; });
+    effectiveTeachers.forEach(t => { m[t._id] = t; });
     return m;
-  }, [teachers]);
+  }, [effectiveTeachers]);
 
   const roomMap = useMemo(() => {
     const m = {};
-    rooms.forEach(r => { m[r._id] = r; });
+    effectiveRooms.forEach(r => { m[r._id] = r; });
     return m;
-  }, [rooms]);
+  }, [effectiveRooms]);
 
   const sectionMap = useMemo(() => {
     const m = {};
-    sections.forEach(s => { m[s._id] = s; });
+    effectiveSections.forEach(s => { m[s._id] = s; });
     return m;
-  }, [sections]);
+  }, [effectiveSections]);
 
   const dayTimingMap = useMemo(() => {
     const m = {};
@@ -187,8 +327,17 @@ export default function TimetableViewer() {
     return m;
   }, [dayTimings]);
 
-  // Group sections by department for structured navigation
   const groupedSections = useMemo(() => {
+    const g = {};
+    effectiveSections.forEach(s => {
+      const dept = s.department || 'Other';
+      if (!g[dept]) g[dept] = [];
+      g[dept].push(s);
+    });
+    return g;
+  }, [effectiveSections]);
+
+  const groupedWorkspaceSections = useMemo(() => {
     const g = {};
     sections.forEach(s => {
       const dept = s.department || 'Other';
@@ -198,7 +347,6 @@ export default function TimetableViewer() {
     return g;
   }, [sections]);
 
-  // Current view title / context
   const currentViewTitle = useMemo(() => {
     if (viewMode === 'section') {
       const sec = sectionMap[selectedBranchId];
@@ -215,7 +363,6 @@ export default function TimetableViewer() {
     return 'Timetable';
   }, [viewMode, selectedBranchId, selectedTeacherId, selectedRoomId, sectionMap, teacherMap, roomMap]);
 
-  // Determine lunch shift for currently viewed section
   const isShift1 = useMemo(() => {
     if (viewMode !== 'section' || !selectedBranchId) return null;
     const sec = sectionMap[selectedBranchId];
@@ -227,7 +374,6 @@ export default function TimetableViewer() {
 
   const sectionLunchPeriod = isShift1 === null ? null : (isShift1 ? 3 : 4);
 
-  // Filter assignments based on view
   const filteredAssignments = useMemo(() => {
     if (!schedule?.schedule?.assignments) return [];
     const assgn = schedule.schedule.assignments;
@@ -243,7 +389,6 @@ export default function TimetableViewer() {
     return assgn;
   }, [schedule, viewMode, selectedBranchId, selectedTeacherId, selectedRoomId]);
 
-  // Build grid: grid[period][day] = cell object
   const maxPeriods = periodLabels.length || 9;
   const grid = useMemo(() => {
     const g = Array.from({ length: maxPeriods }, () => Array.from({ length: numDays }, () => null));
@@ -283,13 +428,11 @@ export default function TimetableViewer() {
     return g;
   }, [filteredAssignments, maxPeriods, numDays, subjectMap, teacherMap, roomMap, sectionMap]);
 
-  // Interactive Slot Click Handler: Select & Swap with Live C++ Validator
   const handleCellClick = async (pi, di, cell, isAfterCutoff) => {
-    if (isAfterCutoff) return; // Blocked cutoff periods (e.g. Wednesday after 3:30 PM)
+    if (isAfterCutoff) return;
     const isBreak = periodLabels[pi]?.isBreak;
     if (isBreak) return;
 
-    // Case 1: Nothing selected yet
     if (!selectedSlot) {
       if (cell) {
         setSelectedSlot({
@@ -306,16 +449,14 @@ export default function TimetableViewer() {
       return;
     }
 
-    // Case 2: Clicked the same slot -> unselect
     if (selectedSlot.period === pi && selectedSlot.day === di) {
       setSelectedSlot(null);
       setSwapAlert(null);
       return;
     }
 
-    // Case 3: Clicked a different slot -> Execute Swap & Run Live Validator
     setValidatingSwap(true);
-    setSwapAlert({ type: 'info', message: 'Validating move against H1-H11 hard constraints...' });
+    setSwapAlert({ type: 'info', message: 'Checking schedule for slot conflicts...' });
 
     try {
       const currentAssignments = [...(schedule?.schedule?.assignments || [])];
@@ -324,50 +465,43 @@ export default function TimetableViewer() {
 
       const newAssignments = currentAssignments.map(a => {
         if (a === sourceAssignment || (a.sectionId === sourceAssignment.sectionId && a.subjectId === sourceAssignment.subjectId && a.day === sourceAssignment.day && (a.startPeriod === sourceAssignment.startPeriod || a.period === sourceAssignment.period))) {
-          return {
-            ...a,
-            day: di,
-            startPeriod: pi,
-            period: pi
-          };
+          return { ...a, day: di, startPeriod: pi, period: pi };
         }
         if (targetCell?.rawAssignment && (a === targetCell.rawAssignment || (a.sectionId === targetCell.rawAssignment.sectionId && a.subjectId === targetCell.rawAssignment.subjectId && a.day === targetCell.rawAssignment.day && (a.startPeriod === targetCell.rawAssignment.startPeriod || a.period === targetCell.rawAssignment.period)))) {
-          return {
-            ...a,
-            day: selectedSlot.day,
-            startPeriod: selectedSlot.period,
-            period: selectedSlot.period
-          };
+          return { ...a, day: selectedSlot.day, startPeriod: selectedSlot.period, period: selectedSlot.period };
         }
         return a;
       });
 
-      // Call independent C++ validator
       const valRes = await axios.post(`${API}/api/validate/schedule`, {
         assignments: newAssignments,
-        unscheduled: schedule?.schedule?.unscheduled || []
+        unscheduled: schedule?.schedule?.unscheduled || [],
+        snapshot: activeSnapshot || undefined
       });
 
       const valData = valRes.data.data;
       if (valData.validationStatus === 'VALID_COMPLETE' || valData.validationStatus === 'VALID_PARTIAL' || valData.violations?.length === 0) {
         setSchedule(prev => ({
           ...prev,
-          schedule: {
-            ...prev.schedule,
-            assignments: newAssignments
-          },
+          schedule: { ...prev.schedule, assignments: newAssignments },
           validation: valData
         }));
+        if (!isAdmin && activeUserTimetable?._id) {
+          await axios.patch(`${API}/api/timetables/my/${activeUserTimetable._id}`, {
+            assignments: newAssignments,
+            validationStatus: valData.validationStatus
+          }).catch(() => {});
+        }
         setSelectedSlot(null);
         setSwapAlert({
           type: 'success',
-          message: `✓ Move successful! H1-H11 constraints verified with 0 hard collisions.`
+          message: 'Move successful! Schedule verified with zero conflicts.'
         });
       } else {
         const firstViol = valData.violations[0];
         setSwapAlert({
           type: 'error',
-          message: `⚠ Conflict (${firstViol.rule}): ${firstViol.message}. Move rejected.`
+          message: `Conflict detected: ${firstViol.message}. Move rejected.`
         });
       }
     } catch (err) {
@@ -380,27 +514,27 @@ export default function TimetableViewer() {
     }
   };
 
-  const handleRevert = () => {
+  const handleRevert = async () => {
     if (originalAssignments) {
+      const cloned = JSON.parse(JSON.stringify(originalAssignments));
       setSchedule(prev => ({
         ...prev,
-        schedule: {
-          ...prev.schedule,
-          assignments: JSON.parse(JSON.stringify(originalAssignments))
-        }
+        schedule: { ...prev.schedule, assignments: cloned }
       }));
+      if (!isAdmin && activeUserTimetable?._id) {
+        await axios.patch(`${API}/api/timetables/my/${activeUserTimetable._id}`, {
+          assignments: cloned
+        }).catch(() => {});
+      }
       setSelectedSlot(null);
       setSwapAlert({ type: 'info', message: 'Reverted schedule back to original state.' });
     }
   };
 
-  // CSV Export with exact Period Times
   const exportCSV = () => {
     const dayHeaders = DAYS.slice(0, numDays).map(d => {
       const dt = dayTimingMap[d];
-      if (d === 'Wed') {
-        return 'Wed (09:30-15:30 [45m Classes])';
-      }
+      if (d === 'Wed') return 'Wed (09:30-15:30 [45m Classes])';
       return dt ? `${d} (${dt.start}-${dt.end})` : d;
     });
     const rows = [['Period & Time (Standard vs Wed)', ...dayHeaders]];
@@ -436,16 +570,15 @@ export default function TimetableViewer() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Timetable_${currentViewTitle.replace(/[^a-zA-Z0-9]/g, '_')}_${algorithm}.csv`;
+    const suffix = isAdmin ? `_${algorithm}` : '';
+    a.download = `Timetable_${currentViewTitle.replace(/[^a-zA-Z0-9]/g, '_')}${suffix}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
-  // PDF Export for CURRENT view
   const exportPDF = () => {
     const doc = new jsPDF({ orientation: 'landscape' });
-    
-    // Header Banner
+
     doc.setFillColor(15, 23, 42);
     doc.rect(0, 0, 297, 20, 'F');
     doc.setTextColor(255, 255, 255);
@@ -454,13 +587,14 @@ export default function TimetableViewer() {
     doc.text(`SmartSched: ${currentViewTitle}`, 14, 9);
     doc.setFontSize(8.5);
     doc.setFont('helvetica', 'normal');
-    doc.text(`Algorithm: ${algorithm.toUpperCase()} | Timings: Mon-Fri 09:30 - 17:30 (Wed 09:30 - 15:30 Early Dismissal) | Total: ${schedule?.schedule?.assignments?.length || 0} Sessions`, 14, 16);
+    const metaText = isAdmin
+      ? `Algorithm: ${algorithm.toUpperCase()} | Timings: Mon-Fri 09:30 - 17:30 (Wed 09:30 - 15:30) | Total: ${schedule?.schedule?.assignments?.length || 0} Sessions`
+      : `Timings: Mon-Fri 09:30 - 17:30 (Wed 09:30 - 15:30 Early Dismissal) | Total: ${schedule?.schedule?.assignments?.length || 0} Sessions`;
+    doc.text(metaText, 14, 16);
 
     const dayHeaders = DAYS.slice(0, numDays).map(d => {
       const dt = dayTimingMap[d];
-      if (d === 'Wed') {
-        return 'Wed (45m classes)\n09:30 - 15:30\n(3:30 Dismissal)';
-      }
+      if (d === 'Wed') return 'Wed (45m classes)\n09:30 - 15:30\n(3:30 Dismissal)';
       return dt ? `${d}\n(${dt.start} - ${dt.end})` : d;
     });
     const head = [['Period / Times', ...dayHeaders]];
@@ -471,15 +605,13 @@ export default function TimetableViewer() {
       const wedTimeStr = WED_PERIOD_TIMES[pi] ? `\nWed: ${WED_PERIOD_TIMES[pi]}` : '';
       const firstCol = `${label}${timeStr}${wedTimeStr}`;
 
-      if (isBreak) {
-        return [firstCol, ...dayHeaders.map(() => '(Break)')];
-      }
+      if (isBreak) return [firstCol, ...dayHeaders.map(() => '(Break)')];
       return [firstCol, ...row.map((cell, di) => {
         const dName = DAYS[di];
         const dt = dayTimingMap[dName];
         const isWedCutoff = dName === 'Wed' && pi >= 6;
         if (isWedCutoff || (dt && dt.maxPeriodIndex !== undefined && pi >= dt.maxPeriodIndex)) {
-          return '🕒 Early Wrap-Up\n(3:30 PM)';
+          return 'Early Wrap-Up\n(3:30 PM)';
         }
         if (viewMode === 'section' && sectionLunchPeriod !== null && pi === sectionLunchPeriod) {
           return isShift1 ? 'Shift 1 Lunch\n(12:30 - 1:15 PM)' : 'Shift 2 Lunch\n(1:15 - 2:00 PM)';
@@ -522,36 +654,36 @@ export default function TimetableViewer() {
       }
     });
 
-    doc.save(`Timetable_${currentViewTitle.replace(/[^a-zA-Z0-9]/g, '_')}_${algorithm}.pdf`);
+    const suffix = isAdmin ? `_${algorithm}` : '';
+    doc.save(`Timetable_${currentViewTitle.replace(/[^a-zA-Z0-9]/g, '_')}${suffix}.pdf`);
   };
 
-  // EXPORT ALL BATCHES PDF AS ONCE (Multi-Page Master College Timetable)
   const exportAllBatchesPDF = async () => {
-    if (!schedule?.schedule?.assignments || sections.length === 0) return;
+    if (!schedule?.schedule?.assignments || effectiveSections.length === 0) return;
     setExportingAll(true);
 
     try {
       const doc = new jsPDF({ orientation: 'landscape' });
       const allAssignments = schedule.schedule.assignments;
 
-      sections.forEach((sec, sIdx) => {
+      effectiveSections.forEach((sec, sIdx) => {
         if (sIdx > 0) doc.addPage();
 
-        // 1. Header Banner
-        doc.setFillColor(15, 23, 42); // Slate 900
+        doc.setFillColor(15, 23, 42);
         doc.rect(0, 0, 297, 22, 'F');
-
         doc.setTextColor(255, 255, 255);
         doc.setFontSize(13);
         doc.setFont('helvetica', 'bold');
-        doc.text('NATIONAL INSTITUTE OF TECHNOLOGY DELHI', 14, 9);
+        doc.text('SMARTSCHED MASTER TIMETABLE', 14, 9);
 
         doc.setFontSize(8.5);
         doc.setFont('helvetica', 'normal');
-        doc.text(`Department: ${sec.department}   |   Batch: ${sec.name} (${sec.studentCount} Students)   |   Algorithm: ${algorithm.toUpperCase()}`, 14, 16);
-        doc.text(`College Hours: Mon-Fri 09:30–17:30 (Wed 09:30–15:30 Early Dismissal)`, 175, 16);
+        const subHeader = isAdmin
+          ? `Department: ${sec.department}   |   Batch: ${sec.name} (${sec.studentCount} Students)   |   Algorithm: ${algorithm.toUpperCase()}`
+          : `Department: ${sec.department}   |   Batch: ${sec.name} (${sec.studentCount} Students)`;
+        doc.text(subHeader, 14, 16);
+        doc.text('Hours: Mon-Fri 09:30–17:30 (Wed 09:30–15:30 Early Dismissal)', 175, 16);
 
-        // 2. Build grid for this batch
         const secAssignments = allAssignments.filter(a => a.sectionId === sec._id);
         const secGrid = Array.from({ length: maxPeriods }, () => Array.from({ length: numDays }, () => null));
 
@@ -580,20 +712,16 @@ export default function TimetableViewer() {
           }
         });
 
-        // 3. Headers & Batch Lunch Slot
         const secIsShift1 = sec.name.includes('CSE') || sec.name.includes('CS') || sec.name.includes('IT') || sec.name.includes('AIDS') || (sec.department || '').includes('Computer') || (sec.department || '').includes('Information');
         const secLunchSlot = secIsShift1 ? 3 : 4;
 
         const dayHeaders = DAYS.slice(0, numDays).map(d => {
           const dt = dayTimingMap[d];
-          if (d === 'Wed') {
-            return 'Wed (45m classes)\n09:30 - 15:30\n(3:30 Dismissal)';
-          }
+          if (d === 'Wed') return 'Wed (45m classes)\n09:30 - 15:30\n(3:30 Dismissal)';
           return dt ? `${d}\n(${dt.start} - ${dt.end})` : d;
         });
         const head = [['Period / Times', ...dayHeaders]];
 
-        // 4. Body
         const body = secGrid.map((row, pi) => {
           const isBreak = periodLabels[pi]?.isBreak;
           const pLabel = periodLabels[pi]?.label || `Period ${pi + 1}`;
@@ -601,9 +729,7 @@ export default function TimetableViewer() {
           const wedTimeStr = WED_PERIOD_TIMES[pi] ? `\nWed: ${WED_PERIOD_TIMES[pi]}` : '';
           const firstCol = `${pLabel}${pTime}${wedTimeStr}`;
 
-          if (isBreak) {
-            return [firstCol, ...dayHeaders.map(() => '(Break)')];
-          }
+          if (isBreak) return [firstCol, ...dayHeaders.map(() => '(Break)')];
 
           return [
             firstCol,
@@ -612,7 +738,7 @@ export default function TimetableViewer() {
               const dt = dayTimingMap[dName];
               const isWedCutoff = dName === 'Wed' && pi >= 6;
               if (isWedCutoff || (dt && dt.maxPeriodIndex !== undefined && pi >= dt.maxPeriodIndex)) {
-                return '🕒 Early Wrap-Up\n(3:30 PM)';
+                return 'Early Wrap-Up\n(3:30 PM)';
               }
               if (pi === secLunchSlot) {
                 return secIsShift1 ? 'Shift 1 Lunch\n(12:30 - 1:15 PM)' : 'Shift 2 Lunch\n(1:15 - 2:00 PM)';
@@ -625,7 +751,6 @@ export default function TimetableViewer() {
           ];
         });
 
-        // 5. Render AutoTable
         autoTable(doc, {
           head,
           body,
@@ -659,13 +784,12 @@ export default function TimetableViewer() {
           }
         });
 
-        // 6. Page Footer
         doc.setFontSize(8);
         doc.setTextColor(148, 163, 184);
-        doc.text(`Page ${sIdx + 1} of ${sections.length}  •  SmartSched Master College Timetable  •  NIT Delhi`, 14, 204);
+        doc.text(`Page ${sIdx + 1} of ${effectiveSections.length}  •  SmartSched Master Timetable`, 14, 204);
       });
 
-      doc.save(`SmartSched_Master_All_Batches_Timetable.pdf`);
+      doc.save('SmartSched_Master_All_Batches_Timetable.pdf');
     } catch (err) {
       console.error('Master PDF export error:', err);
       setError('Failed to export Master PDF: ' + err.message);
@@ -684,15 +808,19 @@ export default function TimetableViewer() {
               <span className="p-1.5 bg-sky-100 text-sky-700 rounded-lg">
                 <Table2 className="w-5 h-5" />
               </span>
-              <h2 className="text-xl font-bold text-slate-900 tracking-tight">University Timetable Studio</h2>
+              <h2 className="text-xl font-bold text-slate-900 tracking-tight">
+                {isAdmin ? 'University Timetable Studio (Admin)' : 'Timetable Studio'}
+              </h2>
             </div>
             <p className="text-xs text-slate-500 mt-1">
-              Active operating hours: <strong>09:30 AM – 05:30 PM</strong> &bull; <strong>Wednesday: 09:30 AM – 03:30 PM</strong> early wrap-up.
+              {isAdmin
+                ? 'Active operating hours: 09:30 AM – 05:30 PM • Wednesday: 09:30 AM – 03:30 PM early wrap-up.'
+                : 'Enter your academic data in My Data, then generate your conflict-free timetable and pin it to your profile.'}
             </p>
           </div>
 
           {/* Saved Schedules Quick Loader */}
-          {savedRuns.length > 0 && (
+          {isAdmin && savedRuns.length > 0 && (
             <div className="flex items-center space-x-2 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-lg">
               <History className="w-3.5 h-3.5 text-slate-500" />
               <span className="text-xs font-semibold text-slate-700">Saved Run:</span>
@@ -701,7 +829,7 @@ export default function TimetableViewer() {
                 onChange={e => handleLoadSavedRun(e.target.value)}
                 className="text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded px-2 py-1 focus:outline-hidden"
               >
-                {savedRuns.map((r, i) => (
+                {savedRuns.map((r) => (
                   <option key={r._id} value={r._id}>
                     {r.algorithm?.toUpperCase()} &bull; {r.assignments?.length || 0} sessions &bull; {new Date(r.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                   </option>
@@ -709,7 +837,50 @@ export default function TimetableViewer() {
               </select>
             </div>
           )}
+
+          {!isAdmin && userTimetables.length > 0 && (
+            <div className="flex items-center space-x-2 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-lg">
+              <History className="w-3.5 h-3.5 text-slate-500" />
+              <span className="text-xs font-semibold text-slate-700">Saved Timetables:</span>
+              <select
+                value={activeUserTimetable?._id || ''}
+                onChange={e => {
+                  const id = e.target.value;
+                  if (id) {
+                    setSearchParams({ id }, { replace: true });
+                    loadUserTimetableById(id);
+                  }
+                }}
+                className="text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded px-2 py-1 focus:outline-hidden max-w-xs"
+              >
+                {userTimetables.map((t) => (
+                  <option key={t._id} value={t._id}>
+                    {t.isPinned ? '📌 ' : ''}{t.title} ({t.summary?.scheduledCount || 0} sessions)
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
+
+        {/* Workspace Empty Alert for New User */}
+        {!isAdmin && sections.length === 0 && (
+          <div className="p-4 bg-sky-50 border border-sky-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start space-x-2.5">
+              <Database className="w-4 h-4 text-sky-600 mt-0.5 shrink-0" />
+              <div className="text-xs text-sky-900">
+                <p className="font-bold">Your academic workspace is currently empty.</p>
+                <p className="text-sky-700 mt-0.5">Add your sections, rooms, faculty, and subjects (or load a sample dataset) before generating a timetable.</p>
+              </div>
+            </div>
+            <Link
+              to="/data"
+              className="px-3.5 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-lg shrink-0 text-center"
+            >
+              Add My Data →
+            </Link>
+          </div>
+        )}
 
         {/* Generator Controls */}
         <div className="flex flex-wrap items-center gap-3 pt-3 border-t border-slate-100">
@@ -720,8 +891,8 @@ export default function TimetableViewer() {
               onChange={e => setTargetScope(e.target.value)}
               className="border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-medium text-slate-800 bg-white"
             >
-              <option value="ALL">🏫 Whole College (All 25 Batches &bull; 7 Branches)</option>
-              {Object.entries(groupedSections).map(([dept, secs]) => (
+              <option value="ALL">All Sections ({sections.length})</option>
+              {Object.entries(groupedWorkspaceSections).map(([dept, secs]) => (
                 <optgroup key={dept} label={`── ${dept} ──`}>
                   {secs.map(s => <option key={s._id} value={s._id}>{s.name} ({s.department})</option>)}
                 </optgroup>
@@ -729,35 +900,73 @@ export default function TimetableViewer() {
             </select>
           </div>
 
-          <div className="flex items-center space-x-2">
-            <span className="text-xs font-semibold text-slate-700">Algorithm:</span>
-            <select
-              value={algorithm}
-              onChange={e => {
-                const nextAlg = e.target.value;
-                setAlgorithm(nextAlg);
-                const matching = savedRuns.find(r => r.algorithm === nextAlg && (r.assignments?.length || 0) > 0);
-                if (matching) {
-                  handleLoadSavedRun(matching._id);
-                }
-              }}
-              className="border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-medium text-slate-800 bg-white"
-            >
-              {ALGS.map(a => <option key={a.value} value={a.value}>{a.label}</option>)}
-            </select>
-          </div>
+          {/* Admin-only Algorithm Dropdown */}
+          {isAdmin ? (
+            <div className="flex items-center space-x-2">
+              <span className="text-xs font-semibold text-slate-700">Algorithm:</span>
+              <select
+                value={algorithm}
+                onChange={e => {
+                  const nextAlg = e.target.value;
+                  setAlgorithm(nextAlg);
+                  const matching = savedRuns.find(r => r.algorithm === nextAlg && (r.assignments?.length || 0) > 0);
+                  if (matching) handleLoadSavedRun(matching._id);
+                }}
+                className="border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-medium text-slate-800 bg-white"
+              >
+                {ALGS.map(a => <option key={a.value} value={a.value}>{a.label}</option>)}
+              </select>
+            </div>
+          ) : (
+            <input
+              type="text"
+              value={customTitle}
+              onChange={e => setCustomTitle(e.target.value)}
+              placeholder="Optional timetable name (e.g. Sem 3 Final)"
+              className="border border-slate-300 rounded-lg px-3 py-1.5 text-xs text-slate-800 bg-white w-56"
+            />
+          )}
 
           <button
-            onClick={handleGenerate}
-            disabled={loading}
+            onClick={isAdmin ? handleAdminGenerate : handleUserGenerate}
+            disabled={loading || (!isAdmin && sections.length === 0)}
             className="flex items-center space-x-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold py-1.5 px-4 rounded-lg transition shadow-xs disabled:opacity-50 cursor-pointer"
           >
-            {loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Eye className="w-3.5 h-3.5" />}
-            <span>{loading ? 'Generating College Schedule...' : 'Generate New Schedule'}</span>
+            {loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+            <span>
+              {loading
+                ? 'Generating Timetable...'
+                : isAdmin
+                ? 'Generate New Schedule'
+                : 'Generate Timetable'}
+            </span>
           </button>
 
           {schedule && (
             <div className="ml-auto flex items-center flex-wrap gap-2">
+              {/* Pin to Profile button for User */}
+              {!isAdmin && activeUserTimetable && (
+                <button
+                  onClick={() => {
+                    if (activeUserTimetable.isPinned) {
+                      handleTogglePin();
+                    } else {
+                      setPinTitleInput(activeUserTimetable.title || '');
+                      setShowPinTitleModal(true);
+                    }
+                  }}
+                  disabled={pinLoading}
+                  className={`flex items-center space-x-1.5 text-xs font-bold py-1.5 px-3.5 rounded-lg transition shadow-xs cursor-pointer ${
+                    activeUserTimetable.isPinned
+                      ? 'bg-sky-100 text-sky-800 border border-sky-300 hover:bg-sky-200'
+                      : 'bg-amber-500 hover:bg-amber-600 text-white'
+                  }`}
+                >
+                  {activeUserTimetable.isPinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
+                  <span>{activeUserTimetable.isPinned ? 'Pinned to Profile' : 'Pin to Profile'}</span>
+                </button>
+              )}
+
               <button
                 onClick={handleRevert}
                 title="Reset any manual slot adjustments"
@@ -778,9 +987,8 @@ export default function TimetableViewer() {
                 className="flex items-center space-x-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold py-1.5 px-3 rounded-lg transition shadow-xs cursor-pointer"
               >
                 <FileText className="w-3.5 h-3.5" />
-                <span>Export Current PDF</span>
+                <span>Export PDF</span>
               </button>
-              {/* MASTER PDF EXPORT FOR ALL 25 BATCHES AT ONCE */}
               <button
                 onClick={exportAllBatchesPDF}
                 disabled={exportingAll}
@@ -789,12 +997,12 @@ export default function TimetableViewer() {
                 {exportingAll ? (
                   <>
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    <span>Compiling {sections.length} Batches...</span>
+                    <span>Compiling {effectiveSections.length} Batches...</span>
                   </>
                 ) : (
                   <>
                     <Files className="w-3.5 h-3.5" />
-                    <span>Export All Batches PDF (Master)</span>
+                    <span>Master PDF</span>
                   </>
                 )}
               </button>
@@ -829,7 +1037,6 @@ export default function TimetableViewer() {
               </button>
             </div>
 
-            {/* Sub-selector based on View Mode */}
             {viewMode === 'section' && (
               <div className="flex items-center space-x-2">
                 <span className="text-xs font-medium text-slate-500">Filter Branch / Batch:</span>
@@ -855,7 +1062,7 @@ export default function TimetableViewer() {
                   onChange={e => setSelectedTeacherId(e.target.value)}
                   className="border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-800 bg-white"
                 >
-                  {teachers.map(t => <option key={t._id} value={t._id}>{t.name} ({t.teacherCode})</option>)}
+                  {effectiveTeachers.map(t => <option key={t._id} value={t._id}>{t.name} ({t.teacherCode})</option>)}
                 </select>
               </div>
             )}
@@ -868,12 +1075,11 @@ export default function TimetableViewer() {
                   onChange={e => setSelectedRoomId(e.target.value)}
                   className="border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-800 bg-white"
                 >
-                  {rooms.map(r => <option key={r._id} value={r._id}>{r.name} ({r.roomNumber || r.type})</option>)}
+                  {effectiveRooms.map(r => <option key={r._id} value={r._id}>{r.name} ({r.roomNumber || r.type})</option>)}
                 </select>
               </div>
             )}
 
-            {/* Legend */}
             <div className="ml-auto flex items-center space-x-3 text-[11px] text-slate-600">
               <span className="flex items-center space-x-1"><span className="w-2.5 h-2.5 rounded bg-sky-200 border border-sky-400"></span><span>Theory (1h)</span></span>
               <span className="flex items-center space-x-1"><span className="w-2.5 h-2.5 rounded bg-amber-200 border border-amber-400"></span><span>Lab (2h)</span></span>
@@ -884,7 +1090,48 @@ export default function TimetableViewer() {
         )}
       </div>
 
-      {/* Interactive Swap Alert Banner */}
+      {/* Pin Title Modal */}
+      {showPinTitleModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4 border border-slate-200">
+            <div className="flex items-center space-x-2">
+              <Pin className="w-5 h-5 text-amber-500" />
+              <h3 className="text-base font-bold text-slate-900">Pin Timetable to Your Profile</h3>
+            </div>
+            <p className="text-xs text-slate-500">
+              Give this timetable a name so you can easily find and reopen it later from your Profile.
+            </p>
+            <input
+              type="text"
+              value={pinTitleInput}
+              onChange={(e) => setPinTitleInput(e.target.value)}
+              placeholder="e.g. CSE Semester 3 Final Timetable"
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500"
+              autoFocus
+            />
+            <div className="flex justify-end space-x-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowPinTitleModal(false)}
+                className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => handleTogglePin(pinTitleInput)}
+                disabled={pinLoading}
+                className="px-4 py-1.5 text-xs font-bold text-white bg-sky-600 hover:bg-sky-700 rounded-lg flex items-center space-x-1.5 cursor-pointer"
+              >
+                <Pin className="w-3.5 h-3.5" />
+                <span>{pinLoading ? 'Pinning...' : 'Pin Timetable'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Interactive Swap / Pin Alert Banner */}
       {swapAlert && (
         <div className={`p-3.5 rounded-xl border text-xs flex items-center justify-between ${
           swapAlert.type === 'success' ? 'bg-emerald-50 border-emerald-200 text-emerald-800' :
@@ -897,14 +1144,21 @@ export default function TimetableViewer() {
             {swapAlert.type === 'info' && <ArrowLeftRight className="w-4 h-4 text-sky-600 shrink-0" />}
             <span className="font-medium">{swapAlert.message}</span>
           </div>
-          {selectedSlot && (
-            <button
-              onClick={() => { setSelectedSlot(null); setSwapAlert(null); }}
-              className="text-xs underline font-semibold cursor-pointer hover:opacity-75"
-            >
-              Cancel Selection
-            </button>
-          )}
+          <div className="flex items-center space-x-3">
+            {!isAdmin && activeUserTimetable?.isPinned && swapAlert.type === 'success' && (
+              <Link to="/profile" className="text-xs font-bold underline text-emerald-800">
+                View in Profile →
+              </Link>
+            )}
+            {selectedSlot && (
+              <button
+                onClick={() => { setSelectedSlot(null); setSwapAlert(null); }}
+                className="text-xs underline font-semibold cursor-pointer hover:opacity-75"
+              >
+                Cancel Selection
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -914,19 +1168,24 @@ export default function TimetableViewer() {
 
       {/* Active View Header */}
       {schedule && (
-        <div className="flex items-center justify-between bg-white border border-slate-200 px-5 py-3 rounded-xl shadow-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white border border-slate-200 px-5 py-3 rounded-xl shadow-xs">
           <div>
-            <h3 className="text-sm font-bold text-slate-900">{currentViewTitle}</h3>
+            <h3 className="text-sm font-bold text-slate-900">
+              {currentViewTitle}
+              {!isAdmin && activeUserTimetable?.title ? ` — ${activeUserTimetable.title}` : ''}
+            </h3>
             <p className="text-[11px] text-slate-500">
-              Showing {filteredAssignments.length} scheduled periods &bull; Schedule timings: 09:30–17:30 (Wed: 09:30–15:30) &bull; Click any cell to move/swap
+              Showing {filteredAssignments.length} scheduled periods &bull; Timings: 09:30–17:30 (Wed: 09:30–15:30) &bull; Click any cell to move/swap
             </p>
           </div>
           <div className="flex items-center space-x-2">
             <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700">
-              {schedule.validation?.validationStatus || 'VALID_COMPLETE'}
+              {isAdmin
+                ? (schedule.validation?.validationStatus || 'VALID_COMPLETE')
+                : (schedule.validation?.validationStatus === 'VALID_COMPLETE' ? 'Timetable Generated • 0 Conflicts' : 'Timetable Generated')}
             </span>
             <span className="text-xs text-slate-500 font-mono">
-              Whole College: {schedule.schedule?.assignments?.length} sessions
+              Total: {schedule.schedule?.assignments?.length || 0} sessions
             </span>
           </div>
         </div>
@@ -1035,7 +1294,7 @@ export default function TimetableViewer() {
                               isSelected ? 'bg-sky-200/90 ring-2 ring-sky-600 ring-inset shadow-inner' :
                               cell?.type === 'Sports' ? 'bg-emerald-50/70 border-l-2 border-l-emerald-400 hover:bg-emerald-100/70' :
                               cell?.type === 'Lab' ? 'bg-amber-50/70 border-l-2 border-l-amber-400 hover:bg-amber-100/70' :
-                              cell ? 'bg-sky-50/70 border-l-2 border-l-sky-400 hover:bg-sky-100/70' : 
+                              cell ? 'bg-sky-50/70 border-l-2 border-l-sky-400 hover:bg-sky-100/70' :
                               'hover:bg-slate-50'
                             }`}
                           >
@@ -1048,7 +1307,7 @@ export default function TimetableViewer() {
                                 <div className="space-y-0.5">
                                   {dName === 'Wed' && (
                                     <div className="text-[8.5px] font-mono font-bold text-amber-900 bg-amber-100/90 border border-amber-300/80 rounded px-1.5 py-0.2 inline-block mb-0.5">
-                                      🕒 Wed: {WED_PERIOD_TIMES[pi]}
+                                      Wed: {WED_PERIOD_TIMES[pi]}
                                     </div>
                                   )}
                                   <div className="flex items-center justify-between">
@@ -1092,15 +1351,23 @@ export default function TimetableViewer() {
         <div className="bg-white border border-slate-200 rounded-xl p-12 text-center shadow-xs">
           <Eye className="w-12 h-12 text-slate-300 mx-auto mb-3" />
           <h3 className="text-sm font-semibold text-slate-700">Ready to View Timetable</h3>
-          <p className="text-xs text-slate-400 mt-1">Select a saved run or click "Generate New Schedule" to create a timetable for the whole college.</p>
+          <p className="text-xs text-slate-400 mt-1">
+            {isAdmin
+              ? 'Select a saved run or click "Generate New Schedule" to create a timetable.'
+              : 'Add your data in My Data and click "Generate Timetable" to generate the optimal schedule.'}
+          </p>
         </div>
       )}
 
       {loading && (
         <div className="bg-white border border-slate-200 rounded-xl p-12 text-center shadow-xs">
           <Loader2 className="w-10 h-10 text-sky-500 mx-auto mb-3 animate-spin" />
-          <h3 className="text-sm font-semibold text-slate-700">Computing College Timetable...</h3>
-          <p className="text-xs text-slate-400 mt-1">Harmonizing schedules across all {sections.length} sections, {rooms.length} rooms, and {teachers.length} professors.</p>
+          <h3 className="text-sm font-semibold text-slate-700">
+            {isAdmin ? 'Computing College Timetable...' : 'Generating Your Optimal Timetable...'}
+          </h3>
+          <p className="text-xs text-slate-400 mt-1">
+            Harmonizing schedules across {sections.length} sections, {rooms.length} rooms, and {teachers.length} faculty members.
+          </p>
         </div>
       )}
     </div>

@@ -2,10 +2,12 @@ const express = require('express');
 const router = express.Router();
 const Room = require('../models/Room');
 const Settings = require('../models/Settings');
+const { requireAuth, getOwnerFilter } = require('../middleware/auth');
 
-// Helper to ensure availability matrix matches D x P
-async function getNormalizedAvailability(availability) {
-  const settings = await Settings.getSingleton();
+router.use(requireAuth);
+
+async function getNormalizedAvailability(availability, ownerId) {
+  const settings = await Settings.getSingleton(ownerId);
   const D = settings.workingDays.length;
   const P = settings.periods.length;
 
@@ -18,7 +20,6 @@ async function getNormalizedAvailability(availability) {
     });
   }
 
-  // Default: all available
   return Array.from({ length: D }, () => Array(P).fill(true));
 }
 
@@ -26,16 +27,20 @@ async function getNormalizedAvailability(availability) {
 router.get('/', async (req, res, next) => {
   try {
     const { search, type } = req.query;
-    const filter = {};
+    const filter = { ...getOwnerFilter(req.ownerId) };
 
     if (type) {
       filter.type = type;
     }
 
     if (search) {
-      filter.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { roomNumber: { $regex: search, $options: 'i' } }
+      filter.$and = [
+        {
+          $or: [
+            { name: { $regex: search, $options: 'i' } },
+            { roomNumber: { $regex: search, $options: 'i' } }
+          ]
+        }
       ];
     }
 
@@ -49,7 +54,7 @@ router.get('/', async (req, res, next) => {
 // GET /api/rooms/:id
 router.get('/:id', async (req, res, next) => {
   try {
-    const room = await Room.findById(req.params.id);
+    const room = await Room.findOne({ _id: req.params.id, ...getOwnerFilter(req.ownerId) });
     if (!room) {
       return res.status(404).json({
         success: false,
@@ -67,9 +72,10 @@ router.get('/:id', async (req, res, next) => {
 router.post('/', async (req, res, next) => {
   try {
     const { name, roomNumber, type, capacity, availability, department } = req.body;
-    const normalizedAvailability = await getNormalizedAvailability(availability);
+    const normalizedAvailability = await getNormalizedAvailability(availability, req.ownerId);
 
     const room = await Room.create({
+      ownerId: req.ownerId,
       name,
       roomNumber,
       type,
@@ -106,11 +112,11 @@ router.put('/:id', async (req, res, next) => {
     if (department !== undefined) updateData.department = department;
 
     if (availability) {
-      updateData.availability = await getNormalizedAvailability(availability);
+      updateData.availability = await getNormalizedAvailability(availability, req.ownerId);
     }
 
-    const room = await Room.findByIdAndUpdate(
-      req.params.id,
+    const room = await Room.findOneAndUpdate(
+      { _id: req.params.id, ...getOwnerFilter(req.ownerId) },
       updateData,
       { new: true, runValidators: true }
     );
@@ -146,7 +152,8 @@ router.put('/:id', async (req, res, next) => {
 // DELETE /api/rooms/:id
 router.delete('/:id', async (req, res, next) => {
   try {
-    const room = await Room.findById(req.params.id);
+    const ownerFilter = getOwnerFilter(req.ownerId);
+    const room = await Room.findOne({ _id: req.params.id, ...ownerFilter });
     if (!room) {
       return res.status(404).json({
         success: false,
@@ -155,7 +162,7 @@ router.delete('/:id', async (req, res, next) => {
       });
     }
 
-    await Room.findByIdAndDelete(req.params.id);
+    await Room.deleteOne({ _id: req.params.id, ...ownerFilter });
     res.json({ success: true, data: { message: `Room '${room.roomNumber}' deleted successfully.` }, error: null });
   } catch (err) {
     next(err);

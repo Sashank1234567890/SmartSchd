@@ -173,9 +173,10 @@ int main() {
         bool isLab = false;
         if (subjectsMap.count(subjectId)) {
             auto& sb = subjectsMap[subjectId];
-            std::string subType = sb.value("type", "Theory");
-            std::string reqRoom = sb.value("requiredRoomType", "");
-            isLab = (subType == "Lab") || (duration == 2 && sb.value("code", "") != "SPORTS");
+            std::string subType = sb.contains("type") && sb["type"].is_string() ? sb["type"].get<std::string>() : "Theory";
+            std::string reqRoom = sb.contains("requiredRoomType") && sb["requiredRoomType"].is_string() ? sb["requiredRoomType"].get<std::string>() : "";
+            std::string sbCode = sb.contains("code") && sb["code"].is_string() ? sb["code"].get<std::string>() : "";
+            isLab = (subType == "Lab") || (duration == 2 && sbCode != "SPORTS");
 
             // H5: Room Type Compatibility
             if (roomsMap.count(roomId)) {

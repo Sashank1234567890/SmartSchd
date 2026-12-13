@@ -13,6 +13,7 @@ import {
   AlertCircle,
   HelpCircle 
 } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 
 const ALL_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -31,6 +32,7 @@ const HARD_CONSTRAINTS = [
 ];
 
 export default function SettingsPage() {
+  const { isAdmin } = useAuth();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState(null);
@@ -478,7 +480,9 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      {/* Section 4: Soft Constraint Penalties & Weights */}
+      {/* Section 4 & 5: Admin-only Soft Constraint Weights & Hard Constraints Catalog */}
+      {isAdmin && (
+        <>
       <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-xs space-y-4">
         <div className="flex items-center space-x-2">
           <Sliders className="w-5 h-5 text-sky-600" />
@@ -533,6 +537,8 @@ export default function SettingsPage() {
           ))}
         </div>
       </div>
+        </>
+      )}
     </form>
   );
 }

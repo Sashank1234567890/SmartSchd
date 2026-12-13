@@ -8,9 +8,13 @@ const Teacher = require('../models/Teacher');
 const Subject = require('../models/Subject');
 const Settings = require('../models/Settings');
 const AlgorithmRun = require('../models/AlgorithmRun');
+const PinnedTimetable = require('../models/PinnedTimetable');
+const { requireAuth, getOwnerFilter } = require('../middleware/auth');
 
-// Helper to load seed object into MongoDB with high-performance bulk insertion
-async function loadSeedObject(rawData, isClean = false) {
+router.use(requireAuth);
+
+// Helper to load seed object into MongoDB with high-performance bulk insertion, scoped to ownerId
+async function loadSeedObject(rawData, isClean = false, ownerId = null) {
   const summary = {
     sectionsImported: 0,
     roomsImported: 0,
@@ -19,7 +23,8 @@ async function loadSeedObject(rawData, isClean = false) {
     warnings: []
   };
 
-  const settingsDoc = await Settings.getSingleton();
+  const ownerFilter = getOwnerFilter(ownerId);
+  const settingsDoc = await Settings.getSingleton(ownerId);
   const D = settingsDoc.workingDays.length;
   const P = settingsDoc.periods.length;
   const defaultMatrix = Array.from({ length: D }, () => Array(P).fill(true));
@@ -29,6 +34,7 @@ async function loadSeedObject(rawData, isClean = false) {
     const sectionMap = new Map();
     if (Array.isArray(rawData.sections) && rawData.sections.length > 0) {
       const secDocs = rawData.sections.filter(s => s.name).map(s => ({
+        ownerId,
         name: s.name.trim(),
         department: s.department || 'General',
         studentCount: parseInt(s.studentCount, 10) || 60
@@ -51,6 +57,7 @@ async function loadSeedObject(rawData, isClean = false) {
       const roomDocs = rawData.rooms.filter(r => r.roomNumber).map(r => {
         const rType = validRoomTypes.includes(r.type) ? r.type : (r.type === 'Lab' ? 'Laboratory' : 'Classroom');
         return {
+          ownerId,
           name: r.name || `Room ${r.roomNumber}`,
           roomNumber: r.roomNumber.trim(),
           type: rType,
@@ -72,6 +79,7 @@ async function loadSeedObject(rawData, isClean = false) {
           ? t.teachableSubjectCodes.map(c => c.trim().toUpperCase())
           : (t.teachableCodes ? t.teachableCodes.map(c => c.trim().toUpperCase()) : []);
         return {
+          ownerId,
           name: t.name || `Faculty ${tCode}`,
           teacherCode: tCode,
           teachableSubjectCodes: teachableCodes,
@@ -104,6 +112,7 @@ async function loadSeedObject(rawData, isClean = false) {
         const reqRoomType = sub.requiredRoomType || (subType === 'Theory' ? 'Classroom' : 'Laboratory');
 
         subDocs.push({
+          ownerId,
           name: sub.name || `Course ${subCode}`,
           code: subCode,
           type: subType,
@@ -122,15 +131,16 @@ async function loadSeedObject(rawData, isClean = false) {
     return summary;
   }
 
-  // 1. Sections
+  // Incremental upsert scoped to ownerId
   const sectionMap = new Map();
   if (Array.isArray(rawData.sections)) {
     for (const s of rawData.sections) {
       if (!s.name) continue;
       const sName = s.name.trim();
       const sec = await Section.findOneAndUpdate(
-        { name: sName },
+        { name: sName, ...ownerFilter },
         {
+          ownerId,
           name: sName,
           department: s.department || 'General',
           studentCount: parseInt(s.studentCount, 10) || 60
@@ -143,7 +153,6 @@ async function loadSeedObject(rawData, isClean = false) {
     }
   }
 
-  // 2. Rooms
   if (Array.isArray(rawData.rooms)) {
     for (const r of rawData.rooms) {
       if (!r.roomNumber) continue;
@@ -156,8 +165,9 @@ async function loadSeedObject(rawData, isClean = false) {
       const rType = validRoomTypes.includes(r.type) ? r.type : (r.type === 'Lab' ? 'Laboratory' : 'Classroom');
 
       await Room.findOneAndUpdate(
-        { roomNumber: rNum },
+        { roomNumber: rNum, ...ownerFilter },
         {
+          ownerId,
           name: r.name || `Room ${rNum}`,
           roomNumber: rNum,
           type: rType,
@@ -173,7 +183,6 @@ async function loadSeedObject(rawData, isClean = false) {
     }
   }
 
-  // 3. Teachers
   const teacherMap = new Map();
   if (Array.isArray(rawData.teachers)) {
     for (const t of rawData.teachers) {
@@ -184,8 +193,9 @@ async function loadSeedObject(rawData, isClean = false) {
         : (t.teachableCodes ? t.teachableCodes.map(c => c.trim().toUpperCase()) : []);
 
       const teacher = await Teacher.findOneAndUpdate(
-        { teacherCode: tCode },
+        { teacherCode: tCode, ...ownerFilter },
         {
+          ownerId,
           name: t.name || `Faculty ${tCode}`,
           teacherCode: tCode,
           teachableSubjectCodes: teachableCodes,
@@ -203,19 +213,17 @@ async function loadSeedObject(rawData, isClean = false) {
     }
   }
 
-  // Refresh lookups
-  const allTeachers = await Teacher.find();
+  const allTeachers = await Teacher.find(ownerFilter);
   allTeachers.forEach(t => {
     teacherMap.set(t.teacherCode.toUpperCase(), t._id);
     teacherMap.set(t._id.toString(), t._id);
   });
-  const allSections = await Section.find();
+  const allSections = await Section.find(ownerFilter);
   allSections.forEach(s => {
     sectionMap.set(s.name.toUpperCase(), s._id);
     sectionMap.set(s._id.toString(), s._id);
   });
 
-  // 4. Subjects
   if (Array.isArray(rawData.subjects)) {
     for (const sub of rawData.subjects) {
       if (!sub.code) continue;
@@ -252,6 +260,7 @@ async function loadSeedObject(rawData, isClean = false) {
       await Subject.findOneAndUpdate(
         { code: subCode, sectionId: secId },
         {
+          ownerId,
           name: sub.name || `Course ${subCode}`,
           code: subCode,
           type: subType,
@@ -282,14 +291,14 @@ router.post('/import-json', async (req, res, next) => {
         error: { code: 'E_INVALID_JSON', message: 'Request body must be a valid JSON object.' }
       });
     }
-    const summary = await loadSeedObject(rawData);
+    const summary = await loadSeedObject(rawData, false, req.ownerId);
     res.json({ success: true, data: summary, error: null });
   } catch (err) {
     next(err);
   }
 });
 
-// GET /api/dev/presets — list 7 rich dummy datasets
+// GET /api/dev/presets
 router.get('/presets', (req, res) => {
   const presetFiles = [
     {
@@ -350,7 +359,7 @@ router.get('/presets', (req, res) => {
   });
 });
 
-// POST /api/dev/preset/:presetId — load a preset
+// POST /api/dev/preset/:presetId — load a preset into the caller's workspace
 router.post('/preset/:presetId', async (req, res, next) => {
   try {
     const { presetId } = req.params;
@@ -367,16 +376,19 @@ router.post('/preset/:presetId', async (req, res, next) => {
 
     const fileContent = fs.readFileSync(presetPath, 'utf8');
     const rawData = JSON.parse(fileContent);
+    const ownerFilter = getOwnerFilter(req.ownerId);
 
     const isClean = (req.query.clean !== 'false');
     if (isClean) {
-      await Subject.deleteMany({});
-      await Teacher.deleteMany({});
-      await Room.deleteMany({});
-      await Section.deleteMany({});
+      await Promise.all([
+        Subject.deleteMany(ownerFilter),
+        Teacher.deleteMany(ownerFilter),
+        Room.deleteMany(ownerFilter),
+        Section.deleteMany(ownerFilter)
+      ]);
     }
 
-    const summary = await loadSeedObject(rawData, isClean);
+    const summary = await loadSeedObject(rawData, isClean, req.ownerId);
     summary.presetLoaded = cleanId;
     summary.title = rawData.title || cleanId;
 
@@ -386,14 +398,25 @@ router.post('/preset/:presetId', async (req, res, next) => {
   }
 });
 
-// DELETE /api/dev/timetables — clear all generated algorithm runs & timetables
+// DELETE /api/dev/timetables
 router.delete('/timetables', async (req, res, next) => {
   try {
-    const result = await AlgorithmRun.deleteMany({});
+    if (req.user.role === 'admin') {
+      const result = await AlgorithmRun.deleteMany(getOwnerFilter(req.ownerId));
+      return res.json({
+        success: true,
+        data: {
+          message: `Successfully cleared ${result.deletedCount} generated timetables/runs.`,
+          deletedCount: result.deletedCount
+        },
+        error: null
+      });
+    }
+    const result = await PinnedTimetable.deleteMany({ userId: req.user._id, isPinned: false });
     res.json({
       success: true,
       data: {
-        message: `Successfully cleared ${result.deletedCount} generated timetables/runs.`,
+        message: `Cleared ${result.deletedCount} unpinned draft timetable(s). Your pinned timetables remain safe in your profile.`,
         deletedCount: result.deletedCount
       },
       error: null
@@ -403,14 +426,15 @@ router.delete('/timetables', async (req, res, next) => {
   }
 });
 
-// DELETE /api/dev/college-data — clear all sections, rooms, teachers, subjects
+// DELETE /api/dev/college-data
 router.delete('/college-data', async (req, res, next) => {
   try {
+    const ownerFilter = getOwnerFilter(req.ownerId);
     const [sec, rm, tea, sub] = await Promise.all([
-      Section.deleteMany({}),
-      Room.deleteMany({}),
-      Teacher.deleteMany({}),
-      Subject.deleteMany({})
+      Section.deleteMany(ownerFilter),
+      Room.deleteMany(ownerFilter),
+      Teacher.deleteMany(ownerFilter),
+      Subject.deleteMany(ownerFilter)
     ]);
     res.json({
       success: true,
@@ -430,20 +454,23 @@ router.delete('/college-data', async (req, res, next) => {
   }
 });
 
-// DELETE /api/dev/all — clear EVERYTHING (timetables + college data)
+// DELETE /api/dev/all
 router.delete('/all', async (req, res, next) => {
   try {
+    const ownerFilter = getOwnerFilter(req.ownerId);
     const [runs, sec, rm, tea, sub] = await Promise.all([
-      AlgorithmRun.deleteMany({}),
-      Section.deleteMany({}),
-      Room.deleteMany({}),
-      Teacher.deleteMany({}),
-      Subject.deleteMany({})
+      req.user.role === 'admin'
+        ? AlgorithmRun.deleteMany(ownerFilter)
+        : PinnedTimetable.deleteMany({ userId: req.user._id, isPinned: false }),
+      Section.deleteMany(ownerFilter),
+      Room.deleteMany(ownerFilter),
+      Teacher.deleteMany(ownerFilter),
+      Subject.deleteMany(ownerFilter)
     ]);
     res.json({
       success: true,
       data: {
-        message: 'Database completely cleared: all academic data and all generated timetables were removed.',
+        message: 'Workspace data and unpinned timetables cleared successfully.',
         deleted: {
           timetables: runs.deletedCount,
           sections: sec.deletedCount,
@@ -459,7 +486,7 @@ router.delete('/all', async (req, res, next) => {
   }
 });
 
-// POST /api/dev/seed/:datasetName (per SPEC Section 5 & 7)
+// POST /api/dev/seed/:datasetName
 router.post('/seed/:datasetName', async (req, res, next) => {
   try {
     const { datasetName } = req.params;
@@ -472,23 +499,25 @@ router.post('/seed/:datasetName', async (req, res, next) => {
         data: null,
         error: {
           code: 'E_SEED_NOT_FOUND',
-          message: `Seed dataset '${datasetName}' not found. Available datasets: small, medium, large, teacher_unavailable, full_room_capacity, shared_teacher_conflicts, shared_section_conflicts, labs_needing_consecutive_periods, insufficient_rooms, impossible_timetable.`
+          message: `Seed dataset '${datasetName}' not found.`
         }
       });
     }
 
     const fileContent = fs.readFileSync(seedPath, 'utf8');
     const rawData = JSON.parse(fileContent);
+    const ownerFilter = getOwnerFilter(req.ownerId);
 
-    // Wipe previous test data if ?clean=true
     if (req.query.clean === 'true') {
-      await Subject.deleteMany({});
-      await Teacher.deleteMany({});
-      await Room.deleteMany({});
-      await Section.deleteMany({});
+      await Promise.all([
+        Subject.deleteMany(ownerFilter),
+        Teacher.deleteMany(ownerFilter),
+        Room.deleteMany(ownerFilter),
+        Section.deleteMany(ownerFilter)
+      ]);
     }
 
-    const summary = await loadSeedObject(rawData);
+    const summary = await loadSeedObject(rawData, false, req.ownerId);
     summary.datasetLoaded = cleanName;
 
     res.json({ success: true, data: summary, error: null });
@@ -497,17 +526,20 @@ router.post('/seed/:datasetName', async (req, res, next) => {
   }
 });
 
-// DELETE /api/dev/seed (clear all test data per SPEC Section 5)
+// DELETE /api/dev/seed
 router.delete('/seed', async (req, res, next) => {
   try {
-    await Subject.deleteMany({});
-    await Teacher.deleteMany({});
-    await Room.deleteMany({});
-    await Section.deleteMany({});
+    const ownerFilter = getOwnerFilter(req.ownerId);
+    await Promise.all([
+      Subject.deleteMany(ownerFilter),
+      Teacher.deleteMany(ownerFilter),
+      Room.deleteMany(ownerFilter),
+      Section.deleteMany(ownerFilter)
+    ]);
 
     res.json({
       success: true,
-      data: { message: 'All sections, rooms, teachers, and subjects cleared from smartsched database.' },
+      data: { message: 'All sections, rooms, teachers, and subjects cleared from workspace.' },
       error: null
     });
   } catch (err) {
@@ -518,12 +550,13 @@ router.delete('/seed', async (req, res, next) => {
 // GET /api/dev/export-json
 router.get('/export-json', async (req, res, next) => {
   try {
+    const ownerFilter = getOwnerFilter(req.ownerId);
     const [settings, sections, rooms, teachers, subjects] = await Promise.all([
-      Settings.getSingleton(),
-      Section.find().sort({ name: 1 }),
-      Room.find().sort({ roomNumber: 1 }),
-      Teacher.find().sort({ teacherCode: 1 }),
-      Subject.find().populate('teacherId', 'teacherCode name').populate('sectionId', 'name').sort({ code: 1 })
+      Settings.getSingleton(req.ownerId),
+      Section.find(ownerFilter).sort({ name: 1 }),
+      Room.find(ownerFilter).sort({ roomNumber: 1 }),
+      Teacher.find(ownerFilter).sort({ teacherCode: 1 }),
+      Subject.find(ownerFilter).populate('teacherId', 'teacherCode name').populate('sectionId', 'name').sort({ code: 1 })
     ]);
 
     const formattedSubjects = subjects.map(s => ({
@@ -541,7 +574,7 @@ router.get('/export-json', async (req, res, next) => {
     const exportPayload = {
       metadata: {
         exportedAt: new Date().toISOString(),
-        system: 'SmartSched DAA Timetable System'
+        system: 'SmartSched Timetable System'
       },
       settings: {
         workingDays: settings.workingDays,

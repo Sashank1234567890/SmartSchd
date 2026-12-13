@@ -5,6 +5,7 @@ const mongoose = require('mongoose');
 const { runEngine, verifyBinaryExists } = require('../services/engineRunner');
 const { validatePreflight } = require('../services/preflightValidator');
 const { computeSoftMetrics } = require('../services/softMetrics');
+const { requireAuth, requireAdmin, getOwnerFilter } = require('../middleware/auth');
 
 const Settings = require('../models/Settings');
 const Section  = require('../models/Section');
@@ -13,32 +14,38 @@ const Room     = require('../models/Room');
 const Subject  = require('../models/Subject');
 const AlgorithmRun = require('../models/AlgorithmRun');
 const Comparison   = require('../models/Comparison');
+const PinnedTimetable = require('../models/PinnedTimetable');
 
 function envelope(success, data = null, error = null) {
   return { success, data, error };
 }
 
-async function prepareData(rawIds) {
-  let sectionQuery = {};
+async function prepareData(rawIds, ownerId = null) {
+  const ownerFilter = getOwnerFilter(ownerId);
+  let sectionQuery = { ...ownerFilter };
   if (Array.isArray(rawIds) && rawIds.length > 0) {
-    sectionQuery = { _id: { $in: rawIds } };
+    sectionQuery = { ...ownerFilter, _id: { $in: rawIds } };
   }
 
   const [settings, sections, teachers, rooms] = await Promise.all([
-    Settings.getSingleton(),
+    Settings.getSingleton(ownerId),
     Section.find(sectionQuery).lean(),
-    Teacher.find().lean(),
-    Room.find().lean()
+    Teacher.find(ownerFilter).lean(),
+    Room.find(ownerFilter).lean()
   ]);
 
   if (sections.length === 0) {
-    throw new Error('No sections found to schedule');
+    throw new Error('No sections found to schedule. Please add sections in Data Management first.');
   }
 
   const sectionIds = sections.map(s => s._id);
-  const subjects = await Subject.find({ sectionId: { $in: sectionIds } }).lean();
+  const rawSubjects = await Subject.find({ ...ownerFilter, sectionId: { $in: sectionIds } }).lean();
+  const subjects = rawSubjects.map(s => ({
+    ...s,
+    requiredRoomType: s.requiredRoomType || (s.type === 'Theory' ? 'Classroom' : 'Laboratory')
+  }));
 
-  const pre = await validatePreflight(sectionIds);
+  const pre = await validatePreflight(sectionIds, ownerId);
   if (!pre.isValid) {
     throw new Error(`Preflight validation failed: ${pre.errors.map(e => e.message).join('; ')}`);
   }
@@ -46,11 +53,206 @@ async function prepareData(rawIds) {
   return { settings, sections, teachers, rooms, subjects, sectionIds };
 }
 
+function scoreCandidate(cand) {
+  // Higher is better for first tuple elements, lower penalty for tie-breakers
+  const isValid = cand.validationStatus !== 'INVALID' && cand.hardViolationsCount === 0 ? 1 : 0;
+  const isComplete = cand.validationStatus === 'VALID_COMPLETE' ? 1 : 0;
+  const scheduled = cand.scheduledCount || 0;
+  const softPenalty =
+    ((cand.softMetrics?.sameSubjectSameDayCount || 0) * 10) +
+    ((cand.softMetrics?.studentIdleGapCount || 0) * 2) +
+    (cand.softMetrics?.facultyLoadStdDev || 0) +
+    (cand.softMetrics?.dailyDistributionStdDev || 0);
+  const runtime = cand.runtimeMs || 999999;
+
+  return { isValid, isComplete, scheduled, softPenalty, runtime };
+}
+
+function selectBestCandidate(candidates) {
+  if (!candidates || candidates.length === 0) return null;
+  const sorted = [...candidates].sort((a, b) => {
+    const sa = scoreCandidate(a);
+    const sb = scoreCandidate(b);
+    if (sb.isValid !== sa.isValid) return sb.isValid - sa.isValid;
+    if (sb.isComplete !== sa.isComplete) return sb.isComplete - sa.isComplete;
+    if (sb.scheduled !== sa.scheduled) return sb.scheduled - sa.scheduled;
+    if (Math.abs(sa.softPenalty - sb.softPenalty) > 0.001) return sa.softPenalty - sb.softPenalty;
+    return sa.runtime - sb.runtime;
+  });
+  return sorted[0];
+}
+
+// All generate endpoints require authentication
+router.use(requireAuth);
+
 /**
- * GET /api/generate/comparisons
- * List past comparison benchmark runs
+ * POST /api/generate/auto
+ * User-facing (and Admin-usable) endpoint:
+ * Automatically runs available algorithms internally on the user's workspace data,
+ * picks the best valid schedule, saves a clean timetable record, and returns ONLY
+ * the timetable without exposing algorithm names or internal benchmark metrics.
  */
-router.get('/comparisons', async (req, res) => {
+router.post('/auto', async (req, res) => {
+  try {
+    const { sectionIds: rawIds, title } = req.body || {};
+    const { settings, sections, teachers, rooms, subjects, sectionIds } = await prepareData(rawIds, req.ownerId);
+
+    const algorithms = ['combined', 'greedy', 'backtracking', 'graph-coloring'];
+    const candidates = [];
+
+    for (const algo of algorithms) {
+      try {
+        const binaryName = algo === 'backtracking' ? 'backtracking'
+                         : algo === 'graph-coloring' ? 'graph-coloring'
+                         : (algo === 'combined' || algo === 'hybrid') ? 'combined'
+                         : 'scheduler';
+
+        if (!verifyBinaryExists(binaryName)) continue;
+
+        const engineInput = {
+          mode: 'schedule',
+          algorithm: algo,
+          params: algo === 'backtracking' ? { timeLimitMs: 10000, nodeLimit: 500000 } : {},
+          settings,
+          sections,
+          teachers,
+          rooms,
+          subjects
+        };
+
+        const scheduleResult = await runEngine(binaryName, engineInput);
+        const validatorInput = {
+          ...engineInput,
+          mode: 'validate',
+          assignments: scheduleResult.assignments,
+          unscheduled: scheduleResult.unscheduled
+        };
+        const validationResult = await runEngine('validator', validatorInput);
+
+        const softMetrics = computeSoftMetrics(scheduleResult.assignments, {
+          sections,
+          teachers,
+          subjects,
+          numDays: settings.workingDays ? settings.workingDays.length : 5
+        });
+
+        const scheduledCount = scheduleResult.assignments?.length || 0;
+        const unscheduledCount = scheduleResult.unscheduled?.length || 0;
+
+        candidates.push({
+          algorithm: algo,
+          engineInput,
+          scheduleResult,
+          validationResult,
+          softMetrics,
+          scheduledCount,
+          unscheduledCount,
+          runtimeMs: scheduleResult.metrics?.algorithmTimeMs || 0,
+          validationStatus: validationResult.validationStatus,
+          hardViolationsCount: validationResult.violations?.length || 0
+        });
+      } catch (algoErr) {
+        console.warn(`Auto-generation skipped '${algo}':`, algoErr.message);
+      }
+    }
+
+    const best = selectBestCandidate(candidates);
+    if (!best) {
+      return res.status(500).json(envelope(false, null, {
+        code: 'E_GENERATION_FAILED',
+        message: 'Could not generate a timetable from the provided data. Please verify rooms, faculty, and subjects.'
+      }));
+    }
+
+    const inputHash = crypto
+      .createHash('sha256')
+      .update(JSON.stringify(best.engineInput))
+      .digest('hex');
+
+    // Record internal run for admin/system tracking
+    const algoRun = await AlgorithmRun.create({
+      ownerId: req.ownerId,
+      algorithm: best.algorithm,
+      parameters: {},
+      inputHash,
+      engineStatus: best.scheduleResult.searchStatus || 'COMPLETED',
+      metrics: best.scheduleResult.metrics,
+      validationStatus: best.validationStatus,
+      assignments: best.scheduleResult.assignments || [],
+      unscheduled: best.scheduleResult.unscheduled || [],
+      createdAt: new Date()
+    });
+
+    const scopeLabel = Array.isArray(rawIds) && rawIds.length === 1 && sections[0]
+      ? sections[0].name
+      : `${sections.length} Section${sections.length > 1 ? 's' : ''}`;
+
+    const defaultTitle = (title && String(title).trim())
+      ? String(title).trim()
+      : `Timetable — ${scopeLabel} (${new Date().toLocaleDateString()})`;
+
+    const totalSessions = best.scheduledCount + best.unscheduledCount;
+
+    const safeSettings = {
+      workingDays: settings.workingDays,
+      periods: settings.periods,
+      dayTimings: settings.dayTimings
+    };
+
+    const timetableDoc = await PinnedTimetable.create({
+      userId: req.user._id,
+      title: defaultTitle,
+      isPinned: false,
+      scope: Array.isArray(rawIds) && rawIds.length > 0 ? 'CUSTOM' : 'ALL',
+      validationStatus: best.validationStatus || 'VALID_COMPLETE',
+      summary: {
+        totalSections: sections.length,
+        scheduledCount: best.scheduledCount,
+        unscheduledCount: best.unscheduledCount,
+        totalSessions
+      },
+      assignments: best.scheduleResult.assignments || [],
+      unscheduled: best.scheduleResult.unscheduled || [],
+      snapshot: {
+        sections,
+        teachers,
+        rooms,
+        subjects,
+        settings: safeSettings
+      },
+      internalRunId: algoRun._id,
+      createdAt: new Date()
+    });
+
+    // Return clean response with ZERO algorithm names or internal benchmark stats
+    return res.json(envelope(true, {
+      timetableId: timetableDoc._id,
+      title: timetableDoc.title,
+      isPinned: timetableDoc.isPinned,
+      status: 'GENERATED',
+      validationStatus: timetableDoc.validationStatus,
+      summary: timetableDoc.summary,
+      assignments: timetableDoc.assignments,
+      unscheduled: timetableDoc.unscheduled,
+      snapshot: timetableDoc.snapshot,
+      createdAt: timetableDoc.createdAt
+    }, null));
+  } catch (err) {
+    console.error('Auto generate error:', err);
+    return res.status(500).json(envelope(false, null, {
+      code: 'E_INTERNAL', message: err.message
+    }));
+  }
+});
+
+// =========================================================================
+// ADMIN-ONLY ALGORITHM BENCHMARK & INDIVIDUAL ENGINE ENDPOINTS
+// =========================================================================
+
+/**
+ * GET /api/generate/comparisons (Admin Only)
+ */
+router.get('/comparisons', requireAdmin, async (req, res) => {
   try {
     const list = await Comparison.find().sort({ createdAt: -1 }).limit(20).lean();
     return res.json(envelope(true, list));
@@ -60,13 +262,12 @@ router.get('/comparisons', async (req, res) => {
 });
 
 /**
- * POST /api/generate/compare
- * Runs Greedy, Backtracking, and Graph Coloring sequentially on the same dataset
+ * POST /api/generate/compare (Admin Only)
  */
-router.post('/compare', async (req, res) => {
+router.post('/compare', requireAdmin, async (req, res) => {
   try {
     const { sectionIds: rawIds, params } = req.body || {};
-    const { settings, sections, teachers, rooms, subjects, sectionIds } = await prepareData(rawIds);
+    const { settings, sections, teachers, rooms, subjects, sectionIds } = await prepareData(rawIds, req.ownerId);
 
     const algorithms = ['greedy', 'backtracking', 'graph-coloring', 'combined'];
     const comparisonResults = [];
@@ -100,7 +301,6 @@ router.post('/compare', async (req, res) => {
 
       const scheduleResult = await runEngine(binaryName, engineInput);
 
-      // Run validator binary
       const validatorInput = {
         ...engineInput,
         mode: 'validate',
@@ -117,6 +317,7 @@ router.post('/compare', async (req, res) => {
       });
 
       const algoRun = await AlgorithmRun.create({
+        ownerId: req.ownerId,
         algorithm: algo,
         parameters: params || {},
         inputHash,
@@ -152,7 +353,6 @@ router.post('/compare', async (req, res) => {
       });
     }
 
-    // Determine winners
     let fastest = comparisonResults[0].algorithm;
     let minTime = comparisonResults[0].runtimeMs;
     let highestCompletion = comparisonResults[0].algorithm;
@@ -169,7 +369,6 @@ router.post('/compare', async (req, res) => {
         maxCompletion = r.completionRate;
         highestCompletion = r.algorithm;
       }
-      // Penalty: same subject same day + student idle gaps
       const penalty = (r.softMetrics?.sameSubjectSameDayCount || 0) * 10 + (r.softMetrics?.studentIdleGapCount || 0);
       if (penalty < minPenalty) {
         minPenalty = penalty;
@@ -221,15 +420,14 @@ router.post('/compare', async (req, res) => {
 });
 
 /**
- * POST /api/generate/:algorithm
- * algorithm = greedy | backtracking | graph-coloring
+ * POST /api/generate/:algorithm (Admin Only)
  */
-router.post('/:algorithm', async (req, res) => {
+router.post('/:algorithm', requireAdmin, async (req, res) => {
   try {
     const { algorithm } = req.params;
     const { sectionIds: rawIds, params } = req.body || {};
 
-    const { settings, sections, teachers, rooms, subjects, sectionIds } = await prepareData(rawIds);
+    const { settings, sections, teachers, rooms, subjects } = await prepareData(rawIds, req.ownerId);
 
     const binaryName = algorithm === 'backtracking' ? 'backtracking'
                      : algorithm === 'graph-coloring' ? 'graph-coloring'
@@ -274,6 +472,7 @@ router.post('/:algorithm', async (req, res) => {
     });
 
     const algoRun = await AlgorithmRun.create({
+      ownerId: req.ownerId,
       algorithm,
       parameters: params || {},
       inputHash,

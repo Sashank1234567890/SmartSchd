@@ -1,10 +1,15 @@
 const mongoose = require('mongoose');
 
 const sectionSchema = new mongoose.Schema({
+  ownerId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null,
+    index: true
+  },
   name: {
     type: String,
     required: [true, 'Section name is required'],
-    unique: true,
     trim: true
   },
   department: {
@@ -20,6 +25,8 @@ const sectionSchema = new mongoose.Schema({
 }, {
   timestamps: true
 });
+
+sectionSchema.index({ name: 1, ownerId: 1 }, { unique: true });
 
 const Section = mongoose.model('Section', sectionSchema);
 

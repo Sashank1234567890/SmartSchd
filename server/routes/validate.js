@@ -7,19 +7,37 @@ const Section = require('../models/Section');
 const Teacher = require('../models/Teacher');
 const Room = require('../models/Room');
 const Subject = require('../models/Subject');
+const { requireAuth, getOwnerFilter } = require('../middleware/auth');
+
+router.use(requireAuth);
 
 // POST /api/validate/schedule
 router.post('/schedule', async (req, res, next) => {
   try {
-    const { assignments = [], unscheduled = [] } = req.body;
+    const { assignments = [], unscheduled = [], snapshot = null } = req.body;
+    const ownerFilter = getOwnerFilter(req.ownerId);
 
-    const [settings, sections, teachers, rooms, subjects] = await Promise.all([
-      Settings.getSingleton(),
-      Section.find().lean(),
-      Teacher.find().lean(),
-      Room.find().lean(),
-      Subject.find().lean()
-    ]);
+    let settings, sections, teachers, rooms, subjects;
+    if (snapshot && Array.isArray(snapshot.sections) && snapshot.sections.length > 0) {
+      settings = snapshot.settings || (await Settings.getSingleton(req.ownerId));
+      sections = snapshot.sections;
+      teachers = snapshot.teachers || [];
+      rooms = snapshot.rooms || [];
+      subjects = snapshot.subjects || [];
+    } else {
+      [settings, sections, teachers, rooms, subjects] = await Promise.all([
+        Settings.getSingleton(req.ownerId),
+        Section.find(ownerFilter).lean(),
+        Teacher.find(ownerFilter).lean(),
+        Room.find(ownerFilter).lean(),
+        Subject.find(ownerFilter).lean()
+      ]);
+    }
+
+    const sanitizedSubjects = (subjects || []).map(s => ({
+      ...s,
+      requiredRoomType: s.requiredRoomType || (s.type === 'Theory' ? 'Classroom' : 'Laboratory')
+    }));
 
     const validatorInput = {
       mode: 'validate',
@@ -27,7 +45,7 @@ router.post('/schedule', async (req, res, next) => {
       sections,
       teachers,
       rooms,
-      subjects,
+      subjects: sanitizedSubjects,
       assignments,
       unscheduled
     };
@@ -52,7 +70,7 @@ router.post('/schedule', async (req, res, next) => {
 router.post('/preflight', async (req, res, next) => {
   try {
     const { sectionIds } = req.body;
-    const result = await validatePreflight(sectionIds);
+    const result = await validatePreflight(sectionIds, req.ownerId);
 
     if (!result.isValid) {
       return res.status(422).json({
