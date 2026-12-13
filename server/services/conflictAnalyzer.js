@@ -46,23 +46,26 @@ function analyzeScheduleConflicts({
 }) {
   const days = settings?.workingDays?.length ? settings.workingDays : DEFAULT_DAYS.slice(0, 5);
   const periods = settings?.periods?.length ? settings.periods : [];
-  const P = periods.length || 9;
   const D = days.length;
+  const timingByDay = new Map(Array.isArray(settings?.dayTimings) ? settings.dayTimings.map(dt => [dt.day, dt]) : []);
+  let maxLen = periods.length;
+  for (const dt of timingByDay.values()) {
+    if (Array.isArray(dt.periods) && dt.periods.length > maxLen) maxLen = dt.periods.length;
+  }
+  const P = maxLen || 9;
   const periodLabels = periods.map((p, i) => p.label || `P${i + 1}`);
 
-  const breakPeriods = new Set();
-  periods.forEach((p, idx) => {
-    if (p.isBreak) breakPeriods.add(idx);
-  });
-
-  const dayMaxPeriods = Array(D).fill(P);
-  if (Array.isArray(settings?.dayTimings)) {
-    for (const dt of settings.dayTimings) {
-      const dIdx = days.indexOf(dt.day);
-      if (dIdx !== -1 && typeof dt.maxPeriodIndex === 'number') {
-        dayMaxPeriods[dIdx] = Math.min(P, dt.maxPeriodIndex);
-      }
-    }
+  const dayBreakPeriods = Array.from({ length: D }, () => new Set());
+  const dayMaxPeriods = Array(D).fill(periods.length || P);
+  for (let dIdx = 0; dIdx < D; dIdx++) {
+    const dt = timingByDay.get(days[dIdx]);
+    const dayPs = (dt?.periods && dt.periods.length > 0) ? dt.periods : periods;
+    dayMaxPeriods[dIdx] = typeof dt?.maxPeriodIndex === 'number'
+      ? Math.min(dayPs.length || P, dt.maxPeriodIndex)
+      : (dayPs.length || P);
+    dayPs.forEach((p, idx) => {
+      if (p?.isBreak) dayBreakPeriods[dIdx].add(idx);
+    });
   }
 
   const maps = {
@@ -118,12 +121,14 @@ function analyzeScheduleConflicts({
       });
     }
 
-    // H10: Designated Breaks (including unified Lunch Break)
+    // H10: Designated Breaks (supports per-day custom slot schedules)
     for (let off = 0; off < dur; off++) {
       const p = startP + off;
-      const pLabel = periodLabels[p] || `P${p + 1}`;
+      const dt = timingByDay.get(dayName);
+      const dayPList = (dt?.periods && dt.periods.length > 0) ? dt.periods : periods;
+      const pLabel = dayPList[p]?.label || periodLabels[p] || `P${p + 1}`;
 
-      if (breakPeriods.has(p)) {
+      if (dayBreakPeriods[d]?.has(p)) {
         conflicts.push({
           rule: 'H10',
           category: 'Break Period Overlap',

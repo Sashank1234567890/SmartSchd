@@ -44,21 +44,27 @@ async function validatePreflight(sectionIds = null, ownerId = null, preloaded = 
         Subject.find(ownerFilter).lean()
       ]);
 
-  const numDays = settings.workingDays.length;
-  const nonBreakPeriods = settings.periods.filter(p => !p.isBreak);
-  const totalWeeklyTeachingPeriods = numDays * nonBreakPeriods.length;
-
-  // Find longest run of consecutive non-break periods in a single day
+  const workingDays = settings.workingDays || ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+  const dayTimingMap = new Map((settings.dayTimings || []).map(dt => [dt.day, dt]));
+  let totalWeeklyTeachingPeriods = 0;
   let maxConsecutiveDaily = 0;
-  let currentRun = 0;
-  for (const p of settings.periods) {
-    if (!p.isBreak) {
-      currentRun++;
-      if (currentRun > maxConsecutiveDaily) {
-        maxConsecutiveDaily = currentRun;
+
+  for (const dayName of workingDays) {
+    const dt = dayTimingMap.get(dayName);
+    const dayPeriods = (dt?.periods && dt.periods.length > 0) ? dt.periods : settings.periods;
+    const limit = typeof dt?.maxPeriodIndex === 'number' ? Math.min(dayPeriods.length, dt.maxPeriodIndex) : dayPeriods.length;
+    let currentRun = 0;
+    for (let i = 0; i < limit; i++) {
+      const p = dayPeriods[i];
+      if (!p?.isBreak) {
+        totalWeeklyTeachingPeriods++;
+        currentRun++;
+        if (currentRun > maxConsecutiveDaily) {
+          maxConsecutiveDaily = currentRun;
+        }
+      } else {
+        currentRun = 0;
       }
-    } else {
-      currentRun = 0;
     }
   }
 

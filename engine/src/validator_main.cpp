@@ -84,10 +84,10 @@ int main() {
         }
     }
 
-    // Working days & periods config
+    // Working days & periods config (supports per-day custom periods & breaks)
     int numWorkingDays = 5;
     int periodsPerDay = 8;
-    std::unordered_set<int> breakPeriods;
+    std::vector<std::unordered_set<int>> dayBreakPeriods;
     std::vector<int> dayMaxPeriods;
 
     if (input.contains("settings") && input["settings"].is_object()) {
@@ -95,22 +95,35 @@ int main() {
         if (sett.contains("workingDays") && sett["workingDays"].is_array()) {
             numWorkingDays = (int)sett["workingDays"].size();
         }
+        std::unordered_set<int> defaultBreakSet;
         if (sett.contains("periods") && sett["periods"].is_array()) {
             periodsPerDay = (int)sett["periods"].size();
             for (size_t i = 0; i < sett["periods"].size(); ++i) {
                 if (sett["periods"][i].value("isBreak", false)) {
-                    breakPeriods.insert((int)i);
+                    defaultBreakSet.insert((int)i);
                 }
             }
         }
+        dayBreakPeriods.assign(numWorkingDays, defaultBreakSet);
         dayMaxPeriods.assign(numWorkingDays, periodsPerDay);
         if (sett.contains("dayTimings") && sett["dayTimings"].is_array() && sett.contains("workingDays")) {
             for (const auto& dt : sett["dayTimings"]) {
                 std::string dName = dt.value("day", "");
-                int maxP = dt.value("maxPeriodIndex", periodsPerDay);
                 for (int di = 0; di < numWorkingDays; ++di) {
                     if (sett["workingDays"][di].get<std::string>() == dName) {
-                        dayMaxPeriods[di] = std::min(periodsPerDay, maxP);
+                        bool hasCustom = dt.contains("periods") && dt["periods"].is_array() && !dt["periods"].empty();
+                        int pCount = hasCustom ? (int)dt["periods"].size() : periodsPerDay;
+                        int maxP = dt.value("maxPeriodIndex", pCount);
+                        dayMaxPeriods[di] = std::min(pCount, maxP);
+                        if (hasCustom) {
+                            std::unordered_set<int> customBreaks;
+                            for (size_t pi = 0; pi < dt["periods"].size(); ++pi) {
+                                if (dt["periods"][pi].value("isBreak", false)) {
+                                    customBreaks.insert((int)pi);
+                                }
+                            }
+                            dayBreakPeriods[di] = customBreaks;
+                        }
                     }
                 }
             }
@@ -149,9 +162,9 @@ int main() {
             violations.push_back({"H11", "Period index out of daily working hours bounds", sectionId, day, startPeriod});
         }
 
-        // H10: Designated Break & Lunch Check (uniform across all sections)
+        // H10: Designated Break & Lunch Check (per-day schedule aware)
         for (int p = startPeriod; p < startPeriod + duration; ++p) {
-            if (breakPeriods.count(p)) {
+            if (day >= 0 && day < (int)dayBreakPeriods.size() && dayBreakPeriods[day].count(p)) {
                 violations.push_back({"H10", "Session scheduled during a designated break period", sectionId, day, p});
             }
         }

@@ -5,6 +5,7 @@ const periodSchema = new mongoose.Schema({
   label: { type: String, required: true },
   start: { type: String, required: true }, // "09:30"
   end: { type: String, required: true },   // "10:25"
+  durationMinutes: { type: Number, default: null },
   isBreak: { type: Boolean, default: false },
   breakType: { 
     type: String, 
@@ -18,7 +19,17 @@ const dayTimingSchema = new mongoose.Schema({
   start: { type: String, default: '09:30' },
   end: { type: String, default: '17:30' },
   maxPeriodIndex: { type: Number, default: 9 }, // Index after which classes wrap up
-  note: { type: String, default: 'Full Day (9:30 AM - 5:30 PM)' }
+  note: { type: String, default: 'Full Day (9:30 AM - 5:30 PM)' },
+  templateId: { type: String, default: null },
+  periods: { type: [periodSchema], default: [] }
+}, { _id: false });
+
+const dayTemplateSchema = new mongoose.Schema({
+  id: { type: String, required: true },
+  name: { type: String, required: true },
+  startTime: { type: String, default: '09:30' },
+  days: { type: [String], default: [] },
+  periods: { type: [periodSchema], default: [] }
 }, { _id: false });
 
 const defaultPeriods = [
@@ -59,6 +70,10 @@ const settingsSchema = new mongoose.Schema({
   dayTimings: {
     type: [dayTimingSchema],
     default: defaultDayTimings
+  },
+  dayTemplates: {
+    type: [dayTemplateSchema],
+    default: []
   },
   constraintConfig: {
     weights: {
@@ -135,6 +150,7 @@ settingsSchema.statics.getSingleton = async function(ownerId = null) {
       };
       const lastMins = toMins(lastEnd);
       for (const d of doc.dayTimings) {
+        if (d.periods && d.periods.length > 0) continue; // Respect explicit custom per-day period templates
         const dEndMins = toMins(d.end);
         if (lastMins !== null && dEndMins !== null && dEndMins >= lastMins && d.maxPeriodIndex < totalP) {
           d.maxPeriodIndex = totalP;

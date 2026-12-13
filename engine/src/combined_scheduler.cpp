@@ -41,7 +41,7 @@ struct Assignment {
 };
 
 int D = 0, P = 0;
-std::vector<bool> periodIsBreak;
+std::vector<std::vector<bool>> periodIsBreak;
 std::vector<int> dayMaxPeriods;
 
 std::vector<Room> allRooms;
@@ -73,7 +73,7 @@ bool canPlace(const Session& s, const std::string& roomId, int d, int p, bool st
         int pp = p + off;
         if (pp >= P) return false;
         if (d < (int)dayMaxPeriods.size() && pp >= dayMaxPeriods[d]) return false;
-        if (periodIsBreak[pp]) return false;
+        if (periodIsBreak[d][pp]) return false;
         if (!teacherAvail[s.teacherId][d][pp]) return false;
         if (!roomAvail[roomId][d][pp]) return false;
         if (teacherBusy[s.teacherId][d][pp]) return false;
@@ -123,19 +123,35 @@ int main() {
     D = (int)days.size();
     P = (int)periods.size();
 
-    periodIsBreak.resize(P, false);
-    for (int i = 0; i < P; ++i)
-        if (periods[i].contains("isBreak") && periods[i]["isBreak"].get<bool>())
-            periodIsBreak[i] = true;
+    if (settings.contains("dayTimings") && settings["dayTimings"].is_array()) {
+        for (const auto& dt : settings["dayTimings"]) {
+            if (dt.contains("periods") && dt["periods"].is_array()) {
+                P = std::max(P, (int)dt["periods"].size());
+            }
+        }
+    }
 
-    dayMaxPeriods.assign(D, P);
+    periodIsBreak.assign(D, std::vector<bool>(P, false));
+    for (int di = 0; di < D; ++di) {
+        for (int i = 0; i < P; ++i) {
+            periodIsBreak[di][i] = (i < (int)periods.size()) ? periods[i].value("isBreak", false) : true;
+        }
+    }
+
+    dayMaxPeriods.assign(D, (int)periods.size());
     if (settings.contains("dayTimings") && settings["dayTimings"].is_array()) {
         for (const auto& dt : settings["dayTimings"]) {
             std::string dName = dt.value("day", "");
-            int maxP = dt.value("maxPeriodIndex", P);
             for (int di = 0; di < D; ++di) {
                 if (days[di].get<std::string>() == dName) {
-                    dayMaxPeriods[di] = std::min(P, maxP);
+                    const auto& dayPs = (dt.contains("periods") && dt["periods"].is_array() && !dt["periods"].empty())
+                        ? dt["periods"]
+                        : periods;
+                    int maxP = dt.value("maxPeriodIndex", (int)dayPs.size());
+                    dayMaxPeriods[di] = std::min((int)dayPs.size(), maxP);
+                    for (int i = 0; i < P; ++i) {
+                        periodIsBreak[di][i] = (i < (int)dayPs.size()) ? dayPs[i].value("isBreak", false) : true;
+                    }
                 }
             }
         }

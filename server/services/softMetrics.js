@@ -11,7 +11,7 @@ function standardDeviation(array) {
   return Math.sqrt(variance);
 }
 
-function computeSoftMetrics(assignments, { sections = [], teachers = [], subjects = [], periods = [], numDays = 5 } = {}) {
+function computeSoftMetrics(assignments, { sections = [], teachers = [], subjects = [], periods = [], dayTimings = [], workingDays = [], numDays = 5 } = {}) {
   if (!Array.isArray(assignments) || assignments.length === 0) {
     return {
       facultyLoadStdDev: 0,
@@ -25,12 +25,21 @@ function computeSoftMetrics(assignments, { sections = [], teachers = [], subject
     };
   }
 
-  const breakPeriods = new Set();
-  if (Array.isArray(periods)) {
-    periods.forEach((p, idx) => {
-      if (p?.isBreak) breakPeriods.add(idx);
-    });
-  }
+  const daysList = (Array.isArray(workingDays) && workingDays.length > 0)
+    ? workingDays
+    : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].slice(0, numDays);
+  const timingMap = new Map(Array.isArray(dayTimings) ? dayTimings.map(dt => [dt.day, dt]) : []);
+  const dayBreakPeriods = Array.from({ length: numDays }, (_, dIdx) => {
+    const dt = timingMap.get(daysList[dIdx]);
+    const dayPs = (dt?.periods && dt.periods.length > 0) ? dt.periods : periods;
+    const set = new Set();
+    if (Array.isArray(dayPs)) {
+      dayPs.forEach((p, idx) => {
+        if (p?.isBreak) set.add(idx);
+      });
+    }
+    return set;
+  });
 
   // 1. Same-subject same-day count
   const sectionDaySubjectMap = new Map();
@@ -132,15 +141,17 @@ function computeSoftMetrics(assignments, { sections = [], teachers = [], subject
     ? sectionStdDevs.reduce((a, b) => a + b, 0) / sectionStdDevs.length
     : 0;
 
-  // Compute Student Idle Gaps (excluding break periods)
+  // Compute Student Idle Gaps (excluding per-day break periods)
   let studentIdleGapCount = 0;
-  for (const [_, periodsSet] of sectionDayPeriods.entries()) {
+  for (const [dpKey, periodsSet] of sectionDayPeriods.entries()) {
     if (periodsSet.size <= 1) continue;
+    const dayIdx = parseInt(dpKey.split('-').pop(), 10);
+    const dayBreaks = dayBreakPeriods[dayIdx] || new Set();
     const sorted = Array.from(periodsSet).sort((a, b) => a - b);
     const minP = sorted[0];
     const maxP = sorted[sorted.length - 1];
     for (let p = minP + 1; p < maxP; p++) {
-      if (!periodsSet.has(p) && !breakPeriods.has(p)) {
+      if (!periodsSet.has(p) && !dayBreaks.has(p)) {
         studentIdleGapCount += 1;
       }
     }

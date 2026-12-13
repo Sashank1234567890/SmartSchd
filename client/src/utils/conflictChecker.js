@@ -110,7 +110,8 @@ export function simulateMoveConflicts({
     const d = moved.day;
     const dName = DAYS[d] || `Day ${d + 1}`;
     const dt = dayTimingMap[dName];
-    const dayMax = (dt && typeof dt.maxPeriodIndex === 'number') ? Math.min(maxP, dt.maxPeriodIndex) : maxP;
+    const dayPeriods = (dt?.periods && dt.periods.length > 0) ? dt.periods : periodLabels;
+    const dayMax = (dt && typeof dt.maxPeriodIndex === 'number') ? Math.min(dayPeriods.length, dt.maxPeriodIndex) : dayPeriods.length;
     const isEarlyCutoff = dayMax < maxP;
 
     const movedDesc = describeClass(moved, maps);
@@ -122,11 +123,11 @@ export function simulateMoveConflicts({
     if (d < 0 || d >= numDays || startP < 0 || startP + dur > dayMax) {
       addConflict({
         rule: 'H11',
-        category: isEarlyCutoff ? `${dName} Early Dismissal` : 'Outside Working Hours',
+        category: isEarlyCutoff ? `${dName} Schedule Limit` : 'Outside Working Hours',
         shortTag: isEarlyCutoff ? `${dName} Cutoff` : 'Out of Bounds',
         title: `${movedDesc.subjectCode} (${dur}h) doesn't fit on ${dName} ${movedDesc.periodLabel}`,
         message: isEarlyCutoff
-          ? `${movedDesc.subjectCode} (${dur}h) at ${dName} ${movedDesc.periodLabel} runs past ${dName}'s ${dt?.end ? `${dt.end} ` : ''}dismissal.`
+          ? `${movedDesc.subjectCode} (${dur}h) at ${dName} ${movedDesc.periodLabel} runs past ${dName}'s ${dt?.end ? `${dt.end} ` : ''}schedule end.`
           : `${movedDesc.subjectCode} (${dur}h) at ${dName} ${movedDesc.periodLabel} exceeds daily period limits.`,
         day: d,
         dayName: dName,
@@ -142,10 +143,10 @@ export function simulateMoveConflicts({
 
     for (let off = 0; off < dur; off++) {
       const p = startP + off;
-      const pLabel = periodLabels[p]?.label || `P${p + 1}`;
+      const pLabel = dayPeriods[p]?.label || periodLabels[p]?.label || `P${p + 1}`;
 
-      // 2. Break & Lunch
-      if (periodLabels[p]?.isBreak) {
+      // 2. Break & Lunch (per-day schedule aware)
+      if (dayPeriods[p]?.isBreak) {
         addConflict({
           rule: 'H10',
           category: 'Break Overlap',

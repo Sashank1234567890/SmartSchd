@@ -46,19 +46,35 @@ int main() {
     int D = (int)days.size();
     int P = (int)periods.size();
 
-    std::vector<bool> isBreak(P, false);
-    for (int i = 0; i < P; ++i)
-        if (periods[i].contains("isBreak") && periods[i]["isBreak"].get<bool>())
-            isBreak[i] = true;
+    if (settings.contains("dayTimings") && settings["dayTimings"].is_array()) {
+        for (const auto& dt : settings["dayTimings"]) {
+            if (dt.contains("periods") && dt["periods"].is_array()) {
+                P = std::max(P, (int)dt["periods"].size());
+            }
+        }
+    }
 
-    std::vector<int> dayMaxPeriods(D, P);
+    std::vector<std::vector<bool>> isBreak(D, std::vector<bool>(P, false));
+    for (int di = 0; di < D; ++di) {
+        for (int i = 0; i < P; ++i) {
+            isBreak[di][i] = (i < (int)periods.size()) ? periods[i].value("isBreak", false) : true;
+        }
+    }
+
+    std::vector<int> dayMaxPeriods(D, (int)periods.size());
     if (settings.contains("dayTimings") && settings["dayTimings"].is_array()) {
         for (const auto& dt : settings["dayTimings"]) {
             std::string dName = dt.value("day", "");
-            int maxP = dt.value("maxPeriodIndex", P);
             for (int di = 0; di < D; ++di) {
                 if (days[di].get<std::string>() == dName) {
-                    dayMaxPeriods[di] = std::min(P, maxP);
+                    const auto& dayPs = (dt.contains("periods") && dt["periods"].is_array() && !dt["periods"].empty())
+                        ? dt["periods"]
+                        : periods;
+                    int maxP = dt.value("maxPeriodIndex", (int)dayPs.size());
+                    dayMaxPeriods[di] = std::min((int)dayPs.size(), maxP);
+                    for (int i = 0; i < P; ++i) {
+                        isBreak[di][i] = (i < (int)dayPs.size()) ? dayPs[i].value("isBreak", false) : true;
+                    }
                 }
             }
         }
@@ -104,7 +120,7 @@ int main() {
             int pp = p + off;
             if (pp >= P) return false;
             if (pp >= dayMaxPeriods[d]) return false;
-            if (isBreak[pp]) return false;
+            if (isBreak[d][pp]) return false;
             if (!teacherAvail[tid][d][pp]) return false;
             if (!roomAvail[rid][d][pp]) return false;
             if (teacherBusy[tid][d][pp]) return false;
@@ -271,7 +287,7 @@ int main() {
                 for (int p = 0; p <= P - sess.dur && !placed; ++p) {
                     bool hitBreak = false;
                     for (int off = 0; off < sess.dur; ++off) {
-                        if (isBreak[p + off]) { hitBreak = true; break; }
+                        if (isBreak[d][p + off]) { hitBreak = true; break; }
                     }
                     if (hitBreak) continue;
 

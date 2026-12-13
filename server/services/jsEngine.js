@@ -29,6 +29,32 @@ function getYearKey(nameOrNum) {
   return '1ST';
 }
 
+function buildDayScheduleMeta(days, basePeriods, dayTimings) {
+  const D = days.length;
+  const timingByDay = new Map(Array.isArray(dayTimings) ? dayTimings.map(dt => [dt.day, dt]) : []);
+  let maxP = basePeriods.length;
+  for (const dt of timingByDay.values()) {
+    if (Array.isArray(dt.periods) && dt.periods.length > maxP) {
+      maxP = dt.periods.length;
+    }
+  }
+  const P = Math.max(maxP, 1);
+  const dayMaxPeriods = Array(D).fill(basePeriods.length);
+  const isBreakGrid = Array.from({ length: D }, () => Array(P).fill(false));
+
+  for (let d = 0; d < D; d++) {
+    const dt = timingByDay.get(days[d]);
+    const dayPeriods = (dt && Array.isArray(dt.periods) && dt.periods.length > 0) ? dt.periods : basePeriods;
+    const rawMax = (dt && typeof dt.maxPeriodIndex === 'number') ? dt.maxPeriodIndex : dayPeriods.length;
+    dayMaxPeriods[d] = Math.min(dayPeriods.length, rawMax);
+    for (let p = 0; p < P; p++) {
+      isBreakGrid[d][p] = p < dayPeriods.length ? Boolean(dayPeriods[p]?.isBreak) : true;
+    }
+  }
+
+  return { P, dayMaxPeriods, isBreakGrid };
+}
+
 function runJsScheduler(input, algorithm = 'combined') {
   const startTime = Date.now();
   const settings = input.settings || {};
@@ -50,20 +76,7 @@ function runJsScheduler(input, algorithm = 'combined') {
   ];
   const periods = (settings.periods && settings.periods.length > 0) ? settings.periods : defaultPeriods;
   const D = days.length;
-  const P = periods.length;
-
-  const isBreak = periods.map(p => Boolean(p.isBreak));
-
-  // Determine day cutoff limits (e.g. Wednesday cutoff at index 6)
-  const dayMaxPeriods = Array(D).fill(P);
-  if (Array.isArray(settings.dayTimings)) {
-    for (const dt of settings.dayTimings) {
-      const dIdx = days.indexOf(dt.day);
-      if (dIdx !== -1 && typeof dt.maxPeriodIndex === 'number') {
-        dayMaxPeriods[dIdx] = Math.min(P, dt.maxPeriodIndex);
-      }
-    }
-  }
+  const { P, dayMaxPeriods, isBreakGrid } = buildDayScheduleMeta(days, periods, settings.dayTimings);
 
   // Pre-index availability and occupancy grids
   // grid[d][p] = true/false
@@ -274,7 +287,7 @@ function runJsScheduler(input, algorithm = 'combined') {
       const pp = p + off;
       if (pp >= P) return false;
       if (pp >= dayMaxPeriods[d]) return false;
-      if (isBreak[pp]) return false;
+      if (isBreakGrid[d]?.[pp]) return false;
 
       if (tAvail && !tAvail[d][pp]) return false;
       if (rAvail && !rAvail[d][pp]) return false;
@@ -367,12 +380,12 @@ function runJsScheduler(input, algorithm = 'combined') {
     const isAdjacentToExisting = (d, p, dur) => {
       if (!sBusyGrid || !sBusyGrid[d]) return false;
       for (let prevP = p - 1; prevP >= 0; prevP--) {
-        if (isBreak[prevP]) continue;
+        if (isBreakGrid[d]?.[prevP]) continue;
         if (sBusyGrid[d][prevP]) return true;
         break;
       }
       for (let nextP = p + dur; nextP < P; nextP++) {
-        if (isBreak[nextP]) continue;
+        if (isBreakGrid[d]?.[nextP]) continue;
         if (sBusyGrid[d][nextP]) return true;
         break;
       }
@@ -381,8 +394,8 @@ function runJsScheduler(input, algorithm = 'combined') {
 
     const teacherIsBackToBack = (d, p, dur) => {
       if (!tBusyGrid || !tBusyGrid[d]) return false;
-      const before = p > 0 && !isBreak[p - 1] && tBusyGrid[d][p - 1];
-      const after = (p + dur) < P && !isBreak[p + dur] && tBusyGrid[d][p + dur];
+      const before = p > 0 && !isBreakGrid[d]?.[p - 1] && tBusyGrid[d][p - 1];
+      const after = (p + dur) < P && !isBreakGrid[d]?.[p + dur] && tBusyGrid[d][p + dur];
       return (before && after) ? 2 : (before || after) ? 1 : 0;
     };
 
@@ -548,27 +561,12 @@ function runJsValidator(input) {
   ];
   const periods = (settings.periods && settings.periods.length > 0) ? settings.periods : defaultPeriods;
   const D = days.length;
-  const P = periods.length;
-
-  const dayMaxPeriods = Array(D).fill(P);
-  if (Array.isArray(settings.dayTimings)) {
-    for (const dt of settings.dayTimings) {
-      const dIdx = days.indexOf(dt.day);
-      if (dIdx !== -1 && typeof dt.maxPeriodIndex === 'number') {
-        dayMaxPeriods[dIdx] = Math.min(P, dt.maxPeriodIndex);
-      }
-    }
-  }
+  const { P, dayMaxPeriods, isBreakGrid } = buildDayScheduleMeta(days, periods, settings.dayTimings);
 
   const roomMap = new Map(rooms.map(r => [String(r._id || r.id), r]));
   const sectionMap = new Map(sections.map(s => [String(s._id || s.id), s]));
   const teacherMap = new Map(teachers.map(t => [String(t._id || t.id), t]));
   const subjectMap = new Map(subjects.map(s => [String(s._id || s.id), s]));
-
-  const breakPeriods = new Set();
-  periods.forEach((p, idx) => {
-    if (p.isBreak) breakPeriods.add(idx);
-  });
 
   const violations = [];
   const pushViolation = (rule, message, extra = {}) => {
@@ -606,7 +604,7 @@ function runJsValidator(input) {
     // Check period off-slots for breaks, availability, and collisions (H1, H2, H3, H6, H10)
     for (let off = 0; off < dur; ++off) {
       const p = startP + off;
-      if (breakPeriods.has(p)) {
+      if (isBreakGrid[d]?.[p]) {
         pushViolation('H10', 'Session scheduled during a designated break period', { entityId: a.sectionId, day: d, period: p });
       }
       if (tea && Array.isArray(tea.availability) && tea.availability[d] && tea.availability[d][p] === false) {

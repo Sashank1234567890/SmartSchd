@@ -16,7 +16,8 @@ router.get('/', async (req, res, next) => {
           _id: settings._id,
           workingDays: settings.workingDays,
           periods: settings.periods,
-          dayTimings: settings.dayTimings
+          dayTimings: settings.dayTimings,
+          dayTemplates: settings.dayTemplates || []
         },
         error: null
       });
@@ -30,7 +31,7 @@ router.get('/', async (req, res, next) => {
 // PUT /api/settings
 router.put('/', async (req, res, next) => {
   try {
-    const { workingDays, periods, dayTimings, constraintConfig, engineDefaults } = req.body;
+    const { workingDays, periods, dayTimings, dayTemplates, constraintConfig, engineDefaults } = req.body;
     let settings = await Settings.getSingleton(req.ownerId);
 
     if (workingDays && Array.isArray(workingDays) && workingDays.length > 0) {
@@ -39,6 +40,10 @@ router.put('/', async (req, res, next) => {
 
     if (periods && Array.isArray(periods) && periods.length > 0) {
       settings.periods = periods;
+    }
+
+    if (Array.isArray(dayTemplates)) {
+      settings.dayTemplates = dayTemplates;
     }
 
     if (dayTimings && Array.isArray(dayTimings) && dayTimings.length > 0) {
@@ -52,6 +57,12 @@ router.put('/', async (req, res, next) => {
       const lastMins = toMins(lastEnd);
 
       settings.dayTimings = dayTimings.map((dt) => {
+        if (Array.isArray(dt.periods) && dt.periods.length > 0) {
+          return {
+            ...dt,
+            maxPeriodIndex: typeof dt.maxPeriodIndex === 'number' ? Math.min(dt.periods.length, dt.maxPeriodIndex) : dt.periods.length
+          };
+        }
         const dEndMins = toMins(dt.end);
         if (lastMins !== null && dEndMins !== null && dEndMins >= lastMins) {
           return {

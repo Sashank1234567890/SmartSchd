@@ -167,6 +167,8 @@ router.post('/auto', async (req, res) => {
           teachers,
           subjects,
           periods: settings.periods,
+          dayTimings: settings.dayTimings,
+          workingDays: settings.workingDays,
           numDays: settings.workingDays ? settings.workingDays.length : 5
         });
 
@@ -230,7 +232,8 @@ router.post('/auto', async (req, res) => {
     const safeSettings = {
       workingDays: settings.workingDays,
       periods: settings.periods,
-      dayTimings: settings.dayTimings
+      dayTimings: settings.dayTimings,
+      dayTemplates: settings.dayTemplates || []
     };
 
     const timetableDoc = await PinnedTimetable.create({
@@ -347,6 +350,9 @@ router.post('/compare', requireAdmin, async (req, res) => {
         sections,
         teachers,
         subjects,
+        periods: settings.periods,
+        dayTimings: settings.dayTimings,
+        workingDays: settings.workingDays,
         numDays: settings.workingDays ? settings.workingDays.length : 5
       });
 
