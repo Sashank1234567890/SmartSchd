@@ -7,7 +7,8 @@ import autoTable from 'jspdf-autotable';
 import {
   Table2, Download, FileText, Loader2, RefreshCw, Eye, Building, User, DoorOpen,
   ArrowLeftRight, CheckCircle2, AlertTriangle, Undo2, History, Clock, Files,
-  Pin, PinOff, Sparkles, Database, Users, GraduationCap, BookOpen, ArrowRight
+  Pin, PinOff, Sparkles, Database, Users, GraduationCap, BookOpen, ArrowRight,
+  Sliders, ChevronDown, ChevronUp, Save
 } from 'lucide-react';
 import { API } from '../../config/api';
 import { useAuth } from '../../context/AuthContext';
@@ -45,6 +46,24 @@ export default function TimetableViewer() {
   const [algorithm, setAlgorithm] = useState('combined'); // Admin-only
   const [userStrategy, setUserStrategy] = useState('auto'); // 'auto' or specific algorithm
   const [customTitle, setCustomTitle] = useState('');
+
+  // Inline Parameter Tuning state (synced with Settings)
+  const [showTuning, setShowTuning] = useState(false);
+  const [savingTuning, setSavingTuning] = useState(false);
+  const [tuningSavedMsg, setTuningSavedMsg] = useState(null);
+  const [maxConsecPeriods, setMaxConsecPeriods] = useState(3);
+  const [tuningWeights, setTuningWeights] = useState({
+    gaps: 1,
+    workloadBalance: 1,
+    consecutiveTeaching: 1,
+    preferredSlots: 1,
+    distribution: 1,
+    earlyLate: 1
+  });
+  const [engineParams, setEngineParams] = useState({
+    timeLimitMs: 10000,
+    nodeLimit: 500000
+  });
 
   // Filter views for display
   const [viewMode, setViewMode] = useState('section'); // 'section' | 'teacher' | 'room'
@@ -87,6 +106,18 @@ export default function TimetableViewer() {
         isBreak: !!p.isBreak,
         breakType: p.breakType
       })));
+    }
+    if (s.constraintConfig?.weights) {
+      setTuningWeights(prev => ({ ...prev, ...s.constraintConfig.weights }));
+    }
+    if (typeof s.constraintConfig?.maxConsecutivePeriods === 'number') {
+      setMaxConsecPeriods(s.constraintConfig.maxConsecutivePeriods);
+    }
+    if (s.engineDefaults) {
+      setEngineParams({
+        timeLimitMs: s.engineDefaults.backtrackingTimeLimitMs || 10000,
+        nodeLimit: s.engineDefaults.backtrackingNodeLimit || 500000
+      });
     }
   };
 
@@ -251,7 +282,12 @@ export default function TimetableViewer() {
       const res = await axios.post(`${API}/api/generate/auto`, {
         sectionIds,
         strategy: userStrategy,
-        title: customTitle.trim() || undefined
+        title: customTitle.trim() || undefined,
+        constraintConfig: {
+          weights: tuningWeights,
+          maxConsecutivePeriods: maxConsecPeriods
+        },
+        params: engineParams
       });
       const tt = res.data.data;
       setActiveUserTimetable({
@@ -1031,18 +1067,18 @@ export default function TimetableViewer() {
               </div>
 
               <div className="md:col-span-3">
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">Scheduling Mode</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">Algorithm Choice</label>
                 <select
                   value={userStrategy}
                   onChange={e => setUserStrategy(e.target.value)}
                   disabled={loading}
                   className="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-xs font-semibold text-slate-800 bg-white focus:outline-hidden focus:ring-2 focus:ring-sky-500"
                 >
-                  <option value="auto">Auto / Smart Best (Recommended)</option>
-                  <option value="graph-coloring">Graph Coloring (Least Congested)</option>
+                  <option value="auto">Auto / Random (Smart Priority)</option>
+                  <option value="graph-coloring">Graph Coloring (DSATUR)</option>
                   <option value="combined">Combined (Graph + Backtracking)</option>
                   <option value="backtracking">Constraint Backtracking</option>
-                  <option value="greedy">Greedy (Fast Sequential)</option>
+                  <option value="greedy">Greedy (Sequential)</option>
                 </select>
               </div>
 
@@ -1067,6 +1103,125 @@ export default function TimetableViewer() {
                   <Sparkles className={`w-4 h-4 ${loading ? 'animate-pulse' : ''}`} />
                   <span>{loading ? 'Generating...' : 'Generate Timetable'}</span>
                 </button>
+              </div>
+
+              {/* Inline Parameter Tuning Bar */}
+              <div className="md:col-span-12 pt-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowTuning(v => !v)}
+                    className="inline-flex items-center space-x-1.5 text-xs font-bold text-slate-700 hover:text-sky-700 bg-slate-100 hover:bg-slate-200/70 px-3 py-1.5 rounded-lg border border-slate-200 transition cursor-pointer"
+                  >
+                    <Sliders className="w-3.5 h-3.5 text-sky-600" />
+                    <span>Parameter Tuning (Consecutive: {maxConsecPeriods}, Weights & Limits)</span>
+                    {showTuning ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                  </button>
+                  <span className="text-[11px] text-slate-400">
+                    {userStrategy === 'auto'
+                      ? 'Auto tries Graph Coloring → Combined → Backtracking (Greedy last resort)'
+                      : `Selected algorithm: ${userStrategy}`}
+                  </span>
+                </div>
+
+                {showTuning && (
+                  <div className="mt-3 p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200">
+                      <div className="flex items-center space-x-2.5">
+                        <span className="text-xs font-bold text-slate-800">Max Consecutive Teacher Classes:</span>
+                        <input
+                          type="number"
+                          min="2"
+                          max="6"
+                          value={maxConsecPeriods}
+                          onChange={(e) => setMaxConsecPeriods(parseInt(e.target.value, 10) || 3)}
+                          className="w-16 px-2 py-1 text-xs font-bold border border-slate-300 rounded-lg bg-white text-center"
+                        />
+                        <span className="text-[11px] text-slate-500">(Avoids back-to-back fatigue above this limit)</span>
+                      </div>
+
+                      <div className="flex items-center space-x-2">
+                        {tuningSavedMsg && (
+                          <span className="text-[11px] font-semibold text-emerald-700">{tuningSavedMsg}</span>
+                        )}
+                        <button
+                          type="button"
+                          disabled={savingTuning}
+                          onClick={async () => {
+                            setSavingTuning(true);
+                            try {
+                              await axios.put(`${API}/api/settings`, {
+                                constraintConfig: {
+                                  weights: tuningWeights,
+                                  maxConsecutivePeriods: maxConsecPeriods
+                                },
+                                engineDefaults: {
+                                  backtrackingTimeLimitMs: engineParams.timeLimitMs,
+                                  backtrackingNodeLimit: engineParams.nodeLimit
+                                }
+                              });
+                              setTuningSavedMsg('Saved!');
+                              setTimeout(() => setTuningSavedMsg(null), 2500);
+                            } catch {} finally {
+                              setSavingTuning(false);
+                            }
+                          }}
+                          className="inline-flex items-center space-x-1 px-2.5 py-1.5 text-[11px] font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg cursor-pointer"
+                        >
+                          <Save className="w-3 h-3" />
+                          <span>{savingTuning ? 'Saving...' : 'Save Defaults'}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {Object.entries(tuningWeights).map(([key, val]) => (
+                        <div key={key} className="p-2.5 bg-white rounded-lg border border-slate-200 space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-bold text-slate-700 capitalize">{key.replace(/([A-Z])/g, ' $1')}</span>
+                            <span className="text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded bg-slate-100">{val}</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="0"
+                            max="10"
+                            step="1"
+                            value={val}
+                            onChange={(e) => setTuningWeights(prev => ({ ...prev, [key]: parseInt(e.target.value, 10) }))}
+                            className="w-full accent-sky-600"
+                          />
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Backtracking Time Limit (ms)</label>
+                        <input
+                          type="number"
+                          min="500"
+                          max="30000"
+                          step="500"
+                          value={engineParams.timeLimitMs}
+                          onChange={(e) => setEngineParams(p => ({ ...p, timeLimitMs: parseInt(e.target.value, 10) || 2000 }))}
+                          className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Backtracking Node Limit</label>
+                        <input
+                          type="number"
+                          min="1000"
+                          max="5000000"
+                          step="10000"
+                          value={engineParams.nodeLimit}
+                          onChange={(e) => setEngineParams(p => ({ ...p, nodeLimit: parseInt(e.target.value, 10) || 100000 }))}
+                          className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white font-mono"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}

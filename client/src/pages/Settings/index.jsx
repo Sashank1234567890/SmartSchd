@@ -983,6 +983,33 @@ export default function SettingsPage() {
             </div>
           ))}
         </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-100">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Backtracking Time Limit (ms)</label>
+            <input
+              type="number"
+              min="500"
+              max="30000"
+              step="500"
+              value={engineDefaults.backtrackingTimeLimitMs}
+              onChange={(e) => setEngineDefaults({ ...engineDefaults, backtrackingTimeLimitMs: parseInt(e.target.value, 10) || 10000 })}
+              className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white font-mono"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Backtracking Search Node Limit</label>
+            <input
+              type="number"
+              min="1000"
+              max="5000000"
+              step="10000"
+              value={engineDefaults.backtrackingNodeLimit}
+              onChange={(e) => setEngineDefaults({ ...engineDefaults, backtrackingNodeLimit: parseInt(e.target.value, 10) || 500000 })}
+              className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white font-mono"
+            />
+          </div>
+        </div>
       </div>
 
       {/* Section 4: Hard Constraints Reference */}

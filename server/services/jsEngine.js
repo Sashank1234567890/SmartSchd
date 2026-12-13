@@ -399,6 +399,51 @@ function runJsScheduler(input, algorithm = 'combined') {
       return (before && after) ? 2 : (before || after) ? 1 : 0;
     };
 
+    const maxConsec = Math.max(2, parseInt(input.params?.maxConsecutivePeriods ?? settings.constraintConfig?.maxConsecutivePeriods ?? 3, 10) || 3);
+    const weights = input.params?.weights || settings.constraintConfig?.weights || {};
+    const wGaps = typeof weights.gaps === 'number' ? weights.gaps : 1;
+    const wWorkload = typeof weights.workloadBalance === 'number' ? weights.workloadBalance : 1;
+    const wConsec = typeof weights.consecutiveTeaching === 'number' ? weights.consecutiveTeaching : 1;
+    const wDist = typeof weights.distribution === 'number' ? weights.distribution : 1;
+    const wEarlyLate = typeof weights.earlyLate === 'number' ? weights.earlyLate : 1;
+
+    const teacherConsecRunIfPlaced = (d, p, dur) => {
+      if (!tBusyGrid || !tBusyGrid[d]) return dur;
+      let left = 0;
+      for (let prevP = p - 1; prevP >= 0; prevP--) {
+        if (isBreakGrid[d]?.[prevP]) break;
+        if (tBusyGrid[d][prevP]) left++;
+        else break;
+      }
+      let right = 0;
+      for (let nextP = p + dur; nextP < P; nextP++) {
+        if (isBreakGrid[d]?.[nextP]) break;
+        if (tBusyGrid[d][nextP]) right++;
+        else break;
+      }
+      return left + dur + right;
+    };
+
+    const scoreSlotCost = (d, p, dur, dayHasClass, maxP, preferRestFirst) => {
+      let cost = 0;
+      const runLen = teacherConsecRunIfPlaced(d, p, dur);
+      if (runLen > maxConsec) {
+        cost += (runLen - maxConsec) * (50 + wConsec * 25);
+      }
+      const b2b = teacherIsBackToBack(d, p, dur);
+      cost += b2b * (preferRestFirst ? 8 : 3) * Math.max(0.5, wConsec);
+      if (dayHasClass && !isAdjacentToExisting(d, p, dur)) {
+        cost += 10 * Math.max(0.5, wGaps);
+      }
+      cost += (slotCongestion[d]?.[p] || 0) * (preferRestFirst ? 0.4 : 1.0);
+      // Avoid extreme late slots slightly if earlyLate weight is tuned high
+      if (maxP > 2) {
+        const edgeDist = p >= maxP - 1 ? 2 : p === 0 ? 1 : 0;
+        cost += edgeDist * 0.6 * wEarlyLate;
+      }
+      return cost;
+    };
+
     if (algoLower === 'greedy') {
       // Greedy: Pure chronological order Mon -> Fri, morning periods first
       dayOrder = Array.from({ length: D }, (_, i) => i);
@@ -408,12 +453,11 @@ function runJsScheduler(input, algorithm = 'combined') {
         return arr;
       };
     } else if (algoLower === 'graph-coloring') {
-      // DSATUR: Least congested days first (section + teacher balance), compact low-congestion slots
+      // DSATUR: Least congested days first (section + teacher balance), tuned low-congestion slots
       dayOrder = Array.from({ length: D }, (_, i) => i).sort((a, b) => {
-        const secDiff = secDailyLoads[a] - secDailyLoads[b];
-        if (secDiff !== 0) return secDiff;
-        const teaDiff = teaDailyLoads[a] - teaDailyLoads[b];
-        if (teaDiff !== 0) return teaDiff;
+        const loadA = (secDailyLoads[a] * (1 + wDist)) + (teaDailyLoads[a] * (0.5 + wWorkload * 0.5));
+        const loadB = (secDailyLoads[b] * (1 + wDist)) + (teaDailyLoads[b] * (0.5 + wWorkload * 0.5));
+        if (Math.abs(loadA - loadB) > 0.01) return loadA - loadB;
         return a - b;
       });
       getPeriodOrder = (maxP, d) => {
@@ -421,22 +465,17 @@ function runJsScheduler(input, algorithm = 'combined') {
         for (let p = 0; p <= maxP - sess.duration; ++p) arr.push(p);
         const dayHasClass = secDailyLoads[d] > 0;
         return arr.sort((pA, pB) => {
-          const adjA = dayHasClass ? (isAdjacentToExisting(d, pA, sess.duration) ? 0 : 1) : 0;
-          const adjB = dayHasClass ? (isAdjacentToExisting(d, pB, sess.duration) ? 0 : 1) : 0;
-          if (adjA !== adjB) return adjA - adjB;
-          const b2bA = teacherIsBackToBack(d, pA, sess.duration);
-          const b2bB = teacherIsBackToBack(d, pB, sess.duration);
-          if (b2bA !== b2bB) return b2bA - b2bB;
-          const congDiff = (slotCongestion[d]?.[pA] || 0) - (slotCongestion[d]?.[pB] || 0);
-          if (congDiff !== 0) return congDiff;
-          return pA - pB;
+          const diff = scoreSlotCost(d, pA, sess.duration, dayHasClass, maxP, false) -
+                       scoreSlotCost(d, pB, sess.duration, dayHasClass, maxP, false);
+          return Math.abs(diff) > 0.001 ? diff : pA - pB;
         });
       };
     } else if (algoLower === 'backtracking') {
-      // MRV: Even daily spread (section + teacher load balance), prioritize teacher rest & compact slots
+      // MRV: Even daily spread (section + teacher load balance), prioritize teacher consecutive limits & compact slots
       dayOrder = Array.from({ length: D }, (_, i) => i).sort((a, b) => {
-        const loadDiff = (secDailyLoads[a] * 2 + teaDailyLoads[a]) - (secDailyLoads[b] * 2 + teaDailyLoads[b]);
-        if (loadDiff !== 0) return loadDiff;
+        const loadA = (secDailyLoads[a] * (1.5 + wDist)) + (teaDailyLoads[a] * (0.8 + wWorkload * 0.6));
+        const loadB = (secDailyLoads[b] * (1.5 + wDist)) + (teaDailyLoads[b] * (0.8 + wWorkload * 0.6));
+        if (Math.abs(loadA - loadB) > 0.01) return loadA - loadB;
         return a - b;
       });
       getPeriodOrder = (maxP, d) => {
@@ -444,22 +483,17 @@ function runJsScheduler(input, algorithm = 'combined') {
         for (let p = 0; p <= maxP - sess.duration; ++p) arr.push(p);
         const dayHasClass = secDailyLoads[d] > 0;
         return arr.sort((pA, pB) => {
-          const b2bA = teacherIsBackToBack(d, pA, sess.duration);
-          const b2bB = teacherIsBackToBack(d, pB, sess.duration);
-          if (b2bA !== b2bB) return b2bA - b2bB;
-          const adjA = dayHasClass ? (isAdjacentToExisting(d, pA, sess.duration) ? 0 : 1) : 0;
-          const adjB = dayHasClass ? (isAdjacentToExisting(d, pB, sess.duration) ? 0 : 1) : 0;
-          if (adjA !== adjB) return adjA - adjB;
-          return pA - pB;
+          const diff = scoreSlotCost(d, pA, sess.duration, dayHasClass, maxP, true) -
+                       scoreSlotCost(d, pB, sess.duration, dayHasClass, maxP, true);
+          return Math.abs(diff) > 0.001 ? diff : pA - pB;
         });
       };
     } else {
       // Combined / Hybrid: Least-loaded day first, compact contiguous slots, low campus congestion
       dayOrder = Array.from({ length: D }, (_, i) => i).sort((a, b) => {
-        const secDiff = secDailyLoads[a] - secDailyLoads[b];
-        if (secDiff !== 0) return secDiff;
-        const teaDiff = teaDailyLoads[a] - teaDailyLoads[b];
-        if (teaDiff !== 0) return teaDiff;
+        const loadA = (secDailyLoads[a] * (1 + wDist)) + (teaDailyLoads[a] * (0.5 + wWorkload * 0.5));
+        const loadB = (secDailyLoads[b] * (1 + wDist)) + (teaDailyLoads[b] * (0.5 + wWorkload * 0.5));
+        if (Math.abs(loadA - loadB) > 0.01) return loadA - loadB;
         return a - b;
       });
       getPeriodOrder = (maxP, d) => {
@@ -467,12 +501,9 @@ function runJsScheduler(input, algorithm = 'combined') {
         for (let p = 0; p <= maxP - sess.duration; ++p) arr.push(p);
         const dayHasClass = secDailyLoads[d] > 0;
         return arr.sort((pA, pB) => {
-          const adjA = dayHasClass ? (isAdjacentToExisting(d, pA, sess.duration) ? 0 : 1) : 0;
-          const adjB = dayHasClass ? (isAdjacentToExisting(d, pB, sess.duration) ? 0 : 1) : 0;
-          if (adjA !== adjB) return adjA - adjB;
-          const congDiff = (slotCongestion[d]?.[pA] || 0) - (slotCongestion[d]?.[pB] || 0);
-          if (congDiff !== 0) return congDiff;
-          return pA - pB;
+          const diff = scoreSlotCost(d, pA, sess.duration, dayHasClass, maxP, false) -
+                       scoreSlotCost(d, pB, sess.duration, dayHasClass, maxP, false);
+          return Math.abs(diff) > 0.001 ? diff : pA - pB;
         });
       };
     }

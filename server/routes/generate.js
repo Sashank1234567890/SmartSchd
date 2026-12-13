@@ -126,8 +126,25 @@ router.use(requireAuth);
 router.post('/auto', async (req, res) => {
   try {
     const routeStartMs = Date.now();
-    const { sectionIds: rawIds, title, strategy } = req.body || {};
-    const { settings, sections, teachers, rooms, subjects, sectionIds } = await prepareData(rawIds, req.ownerId);
+    const { sectionIds: rawIds, title, strategy, constraintConfig: reqConstraintConfig, params: reqParams } = req.body || {};
+    const { settings: dbSettings, sections, teachers, rooms, subjects, sectionIds } = await prepareData(rawIds, req.ownerId);
+
+    // Allow users to tune optimization weights & consecutive limits inline for this run
+    const effectiveWeights = {
+      ...(dbSettings.constraintConfig?.weights || {}),
+      ...(reqConstraintConfig?.weights || {})
+    };
+    const effectiveMaxConsec = typeof reqConstraintConfig?.maxConsecutivePeriods === 'number'
+      ? reqConstraintConfig.maxConsecutivePeriods
+      : (dbSettings.constraintConfig?.maxConsecutivePeriods || 3);
+
+    const settings = {
+      ...dbSettings,
+      constraintConfig: {
+        weights: effectiveWeights,
+        maxConsecutivePeriods: effectiveMaxConsec
+      }
+    };
 
     const requestedStrategy = ['graph-coloring', 'combined', 'backtracking', 'greedy'].includes(strategy)
       ? strategy
@@ -147,12 +164,22 @@ router.post('/auto', async (req, res) => {
         if (!verifyBinaryExists(binaryName)) return;
 
         const remainingBudgetMs = Math.max(800, 6000 - (Date.now() - routeStartMs));
+        const customTimeLimit = parseInt(reqParams?.timeLimitMs, 10) || dbSettings.engineDefaults?.backtrackingTimeLimitMs || 2000;
+        const customNodeLimit = parseInt(reqParams?.nodeLimit, 10) || dbSettings.engineDefaults?.backtrackingNodeLimit || 100000;
         const engineInput = {
           mode: 'schedule',
           algorithm: algo,
           params: algo === 'backtracking'
-            ? { timeLimitMs: Math.min(2000, remainingBudgetMs), nodeLimit: 100000 }
-            : {},
+            ? {
+                timeLimitMs: Math.min(customTimeLimit, remainingBudgetMs),
+                nodeLimit: Math.min(customNodeLimit, 250000),
+                maxConsecutivePeriods: effectiveMaxConsec,
+                weights: effectiveWeights
+              }
+            : {
+                maxConsecutivePeriods: effectiveMaxConsec,
+                weights: effectiveWeights
+              },
           settings,
           sections,
           teachers,
