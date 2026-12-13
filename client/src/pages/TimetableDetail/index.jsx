@@ -1138,8 +1138,8 @@ export default function TimetableDetailPage() {
                             'hover:bg-slate-50'
                           }`}
                         >
-                          {isBreak ? (
-                            <div className="py-2 text-center text-[10px] text-slate-400 italic font-semibold">{pLabel}</div>
+                          {cellIsBreak ? (
+                            <div className="py-2 text-center text-[10px] text-slate-400 italic font-semibold">{daySlot?.label || pLabel}</div>
                           ) : cell ? (
                             cell.isFirst ? (
                               <div className={`rounded-xl p-2.5 border text-left transition h-full ${
