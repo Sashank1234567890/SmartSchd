@@ -22,6 +22,7 @@ import {
   Lock
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { ProfileTimetablesSkeleton } from '../../components/Skeletons';
 
 export default function ProfilePage() {
   const { user, isAdmin, updateUserLocal } = useAuth();
@@ -298,9 +299,7 @@ export default function ProfilePage() {
         </div>
 
         {loading ? (
-          <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-slate-400 text-xs flex items-center justify-center">
-            <RefreshCw className="w-4 h-4 animate-spin mr-2" /> Loading your timetables...
-          </div>
+          <ProfileTimetablesSkeleton />
         ) : pinnedList.length === 0 ? (
           <div className="bg-white border border-dashed border-slate-300 rounded-xl p-10 text-center">
             <Pin className="w-10 h-10 text-slate-300 mx-auto mb-2" />

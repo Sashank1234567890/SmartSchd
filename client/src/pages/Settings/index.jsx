@@ -14,6 +14,7 @@ import {
   HelpCircle 
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { SettingsSkeleton } from '../../components/Skeletons';
 
 const ALL_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -202,12 +203,7 @@ export default function SettingsPage() {
   };
 
   if (loading) {
-    return (
-      <div className="py-16 flex justify-center items-center text-slate-400">
-        <RefreshCw className="w-6 h-6 animate-spin mr-2" />
-        <span>Loading calendar configuration...</span>
-      </div>
-    );
+    return <SettingsSkeleton />;
   }
 
   return (

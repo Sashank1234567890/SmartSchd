@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { TableSkeleton } from '../../components/Skeletons';
 import { 
   Users, 
   Building, 
@@ -392,10 +393,7 @@ export default function DataManagement() {
 
       {/* Tab Panels */}
       {loading ? (
-        <div className="py-12 flex justify-center items-center text-slate-400">
-          <RefreshCw className="w-6 h-6 animate-spin mr-2" />
-          <span>Loading data...</span>
-        </div>
+        <TableSkeleton rows={6} />
       ) : (
         <div>
           {activeTab === 'sections' && (

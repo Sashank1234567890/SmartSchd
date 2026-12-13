@@ -14,7 +14,12 @@ export function AuthProvider({ children }) {
     }
   });
   const [token, setToken] = useState(() => localStorage.getItem('smartsched_token'));
-  const [loading, setLoading] = useState(Boolean(localStorage.getItem('smartsched_token')));
+  // Only block rendering if a token exists without a cached user profile
+  const [loading, setLoading] = useState(() => {
+    const t = localStorage.getItem('smartsched_token');
+    const u = localStorage.getItem('smartsched_user');
+    return Boolean(t && !u);
+  });
 
   const clearAuth = useCallback(() => {
     localStorage.removeItem('smartsched_token');

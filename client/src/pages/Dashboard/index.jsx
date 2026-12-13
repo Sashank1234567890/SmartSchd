@@ -16,6 +16,7 @@ import {
   Pin,
   UserCheck
 } from 'lucide-react';
+import { DashboardSkeleton } from '../../components/Skeletons';
 
 export default function Dashboard() {
   const [loading, setLoading] = useState(true);
@@ -84,12 +85,7 @@ export default function Dashboard() {
   const totalRequiredPeriods = data.subjects.reduce((sum, s) => sum + ((s.weeklySessions || 0) * (s.durationPeriods || 1)), 0);
 
   if (loading) {
-    return (
-      <div className="py-20 flex justify-center items-center text-slate-400">
-        <RefreshCw className="w-6 h-6 animate-spin mr-2" />
-        <span>Loading academic dashboard...</span>
-      </div>
-    );
+    return <DashboardSkeleton />;
   }
 
   return (

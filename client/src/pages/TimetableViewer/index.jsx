@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import axios from 'axios';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
+import Skeleton from 'react-loading-skeleton';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
@@ -62,6 +63,7 @@ export default function TimetableViewer() {
   const [selectedRoomId, setSelectedRoomId] = useState('');
 
   const [loading, setLoading] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(true);
   const [exportingAll, setExportingAll] = useState(false);
   const [schedule, setSchedule] = useState(null);
   const [originalAssignments, setOriginalAssignments] = useState(null);
@@ -178,7 +180,7 @@ export default function TimetableViewer() {
           navigate(`/timetables/${requestedTimetableId}`, { replace: true });
         }
       }
-    }).catch(() => {});
+    }).catch(() => {}).finally(() => setInitialLoading(false));
   }, [isAdmin, requestedTimetableId]);
 
   const handleLoadSavedRun = (runId) => {
@@ -906,35 +908,49 @@ export default function TimetableViewer() {
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex items-center space-x-3">
               <Users className="w-5 h-5 text-sky-600 shrink-0" />
-              <div>
-                <div className="text-lg font-extrabold text-slate-900">{sections.length}</div>
+              <div className="flex-1">
+                <div className="text-lg font-extrabold text-slate-900">
+                  {initialLoading ? <Skeleton width={36} height={22} /> : sections.length}
+                </div>
                 <div className="text-[11px] text-slate-500 font-medium">Sections</div>
               </div>
             </div>
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex items-center space-x-3">
               <Building className="w-5 h-5 text-emerald-600 shrink-0" />
-              <div>
-                <div className="text-lg font-extrabold text-slate-900">{rooms.length}</div>
+              <div className="flex-1">
+                <div className="text-lg font-extrabold text-slate-900">
+                  {initialLoading ? <Skeleton width={36} height={22} /> : rooms.length}
+                </div>
                 <div className="text-[11px] text-slate-500 font-medium">Rooms & Labs</div>
               </div>
             </div>
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex items-center space-x-3">
               <GraduationCap className="w-5 h-5 text-purple-600 shrink-0" />
-              <div>
-                <div className="text-lg font-extrabold text-slate-900">{teachers.length}</div>
+              <div className="flex-1">
+                <div className="text-lg font-extrabold text-slate-900">
+                  {initialLoading ? <Skeleton width={36} height={22} /> : teachers.length}
+                </div>
                 <div className="text-[11px] text-slate-500 font-medium">Faculty</div>
               </div>
             </div>
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex items-center space-x-3">
               <BookOpen className="w-5 h-5 text-amber-600 shrink-0" />
-              <div>
-                <div className="text-lg font-extrabold text-slate-900">{subjects.length}</div>
+              <div className="flex-1">
+                <div className="text-lg font-extrabold text-slate-900">
+                  {initialLoading ? <Skeleton width={36} height={22} /> : subjects.length}
+                </div>
                 <div className="text-[11px] text-slate-500 font-medium">Subjects</div>
               </div>
             </div>
           </div>
 
-          {sections.length === 0 ? (
+          {initialLoading ? (
+            <div className="pt-4 border-t border-slate-100 grid grid-cols-1 md:grid-cols-12 gap-3">
+              <div className="md:col-span-4"><Skeleton height={42} /></div>
+              <div className="md:col-span-5"><Skeleton height={42} /></div>
+              <div className="md:col-span-3"><Skeleton height={42} /></div>
+            </div>
+          ) : sections.length === 0 ? (
             <div className="p-5 bg-sky-50 border border-sky-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="text-xs text-sky-900">
                 <p className="font-bold text-sm">Your workspace has no academic data yet.</p>

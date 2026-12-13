@@ -1,8 +1,8 @@
 import React from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
-import { Loader2 } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import AppLayout from './components/layout/AppLayout';
+import { DashboardSkeleton } from './components/Skeletons';
 import LoginPage from './pages/Auth/LoginPage';
 import Dashboard from './pages/Dashboard';
 import DataManagement from './pages/DataManagement';
@@ -17,9 +17,8 @@ function ProtectedRoute({ children }) {
   const { isAuthenticated, loading } = useAuth();
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-500 text-sm">
-        <Loader2 className="w-5 h-5 animate-spin mr-2 text-sky-600" />
-        Loading session...
+      <div className="min-h-screen bg-slate-50 p-6 max-w-6xl mx-auto">
+        <DashboardSkeleton />
       </div>
     );
   }

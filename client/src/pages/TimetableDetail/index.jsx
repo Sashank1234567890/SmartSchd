@@ -34,6 +34,7 @@ import {
 import { API } from '../../config/api';
 import { simulateMoveConflicts, buildSwappedAssignments } from '../../utils/conflictChecker';
 import ConflictInspectorBanner from '../../components/ConflictInspectorBanner';
+import { TimetableDetailSkeleton } from '../../components/Skeletons';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const WED_PERIOD_TIMES = [
@@ -683,12 +684,7 @@ export default function TimetableDetailPage() {
   };
 
   if (loading) {
-    return (
-      <div className="min-h-[60vh] flex flex-col items-center justify-center text-slate-500 space-y-3">
-        <Loader2 className="w-8 h-8 animate-spin text-sky-600" />
-        <p className="text-sm font-medium">Loading your timetable...</p>
-      </div>
-    );
+    return <TimetableDetailSkeleton />;
   }
 
   if (error || !timetable) {
