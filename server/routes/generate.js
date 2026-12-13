@@ -75,6 +75,7 @@ function scoreCandidate(cand) {
   // Higher is better for first tuple elements, lower congestion penalty for tie-breakers
   const isValid = cand.validationStatus !== 'INVALID' && cand.hardViolationsCount === 0 ? 1 : 0;
   const isComplete = cand.validationStatus === 'VALID_COMPLETE' ? 1 : 0;
+  const isNonGreedy = cand.algorithm !== 'greedy' ? 1 : 0;
   const scheduled = cand.scheduledCount || 0;
   const softPenalty =
     ((cand.softMetrics?.dailyDistributionStdDev || 0) * 15) +
@@ -87,7 +88,7 @@ function scoreCandidate(cand) {
   const algoPriority = ALGO_TIE_PRIORITY[cand.algorithm] ?? 4;
   const runtime = cand.runtimeMs || 999999;
 
-  return { isValid, isComplete, scheduled, softPenalty, algoPriority, runtime };
+  return { isValid, isComplete, isNonGreedy, scheduled, softPenalty, algoPriority, runtime };
 }
 
 function selectBestCandidate(candidates) {
@@ -97,6 +98,7 @@ function selectBestCandidate(candidates) {
     const sb = scoreCandidate(b);
     if (sb.isValid !== sa.isValid) return sb.isValid - sa.isValid;
     if (sb.isComplete !== sa.isComplete) return sb.isComplete - sa.isComplete;
+    if (sb.isNonGreedy !== sa.isNonGreedy) return sb.isNonGreedy - sa.isNonGreedy;
     if (sb.scheduled !== sa.scheduled) return sb.scheduled - sa.scheduled;
     if (Math.abs(sa.softPenalty - sb.softPenalty) > 0.5) return sa.softPenalty - sb.softPenalty;
     if (sa.algoPriority !== sb.algoPriority) return sa.algoPriority - sb.algoPriority;
@@ -121,23 +123,17 @@ router.post('/auto', async (req, res) => {
     const { sectionIds: rawIds, title } = req.body || {};
     const { settings, sections, teachers, rooms, subjects, sectionIds } = await prepareData(rawIds, req.ownerId);
 
-    const algorithms = ['graph-coloring', 'combined', 'backtracking', 'greedy'];
+    const primaryAlgorithms = ['graph-coloring', 'combined', 'backtracking'];
     const candidates = [];
 
-    for (const algo of algorithms) {
-      const elapsedMs = Date.now() - routeStartMs;
-      const hasValidComplete = candidates.some(c => c.validationStatus === 'VALID_COMPLETE');
-      if (candidates.length > 0 && ((hasValidComplete && elapsedMs >= 5500) || elapsedMs >= 7000)) {
-        break;
-      }
-
+    const evaluateCandidate = async (algo) => {
       try {
         const binaryName = algo === 'backtracking' ? 'backtracking'
                          : algo === 'graph-coloring' ? 'graph-coloring'
                          : (algo === 'combined' || algo === 'hybrid') ? 'combined'
                          : 'scheduler';
 
-        if (!verifyBinaryExists(binaryName)) continue;
+        if (!verifyBinaryExists(binaryName)) return;
 
         const remainingBudgetMs = Math.max(800, 6000 - (Date.now() - routeStartMs));
         const engineInput = {
@@ -190,6 +186,23 @@ router.post('/auto', async (req, res) => {
       } catch (algoErr) {
         console.warn(`Auto-generation skipped '${algo}':`, algoErr.message);
       }
+    };
+
+    for (const algo of primaryAlgorithms) {
+      const elapsedMs = Date.now() - routeStartMs;
+      const hasValidComplete = candidates.some(c => c.validationStatus === 'VALID_COMPLETE');
+      if (candidates.length > 0 && ((hasValidComplete && elapsedMs >= 5500) || elapsedMs >= 7000)) {
+        break;
+      }
+      await evaluateCandidate(algo);
+    }
+
+    // Only use greedy as a last resort if none of graph-coloring, combined, or backtracking generated a valid timetable
+    const hasPrimaryValid = candidates.some(
+      c => c.validationStatus !== 'INVALID' && c.hardViolationsCount === 0 && c.scheduledCount > 0
+    );
+    if (!hasPrimaryValid) {
+      await evaluateCandidate('greedy');
     }
 
     const best = selectBestCandidate(candidates);
