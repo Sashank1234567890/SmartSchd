@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import Skeleton from 'react-loading-skeleton';
 import { TableSkeleton } from '../../components/Skeletons';
 import { 
   Users, 
@@ -141,6 +142,7 @@ export default function DataManagement() {
   const [importError, setImportError] = useState(null);
 
   const fetchData = async () => {
+    const start = Date.now();
     setLoading(true);
     setError(null);
     try {
@@ -160,6 +162,10 @@ export default function DataManagement() {
     } catch (err) {
       setError(err.response?.data?.error?.message || err.message || 'Failed to load scheduling data');
     } finally {
+      const remaining = Math.max(0, 450 - (Date.now() - start));
+      if (remaining > 0) {
+        await new Promise((resolve) => setTimeout(resolve, remaining));
+      }
       setLoading(false);
     }
   };
@@ -383,7 +389,7 @@ export default function DataManagement() {
                 <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
                   isActive ? 'bg-sky-100 text-sky-700' : 'bg-slate-100 text-slate-600'
                 }`}>
-                  {tab.count}
+                  {loading ? <Skeleton width={18} height={12} inline /> : tab.count}
                 </span>
               </button>
             );

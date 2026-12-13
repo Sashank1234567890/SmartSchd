@@ -133,3 +133,30 @@ export function TimetableDetailSkeleton() {
     </div>
   );
 }
+
+export function TimetableGeneratingSkeleton({ message = 'Building your optimal schedule...' }) {
+  return (
+    <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+        <div className="space-y-1.5">
+          <Skeleton width={220} height={20} />
+          <p className="text-xs font-medium text-slate-500">{message}</p>
+        </div>
+        <div className="flex gap-2">
+          <Skeleton width={96} height={30} borderRadius={999} />
+          <Skeleton width={110} height={30} borderRadius={999} />
+        </div>
+      </div>
+      <div className="space-y-2.5">
+        <Skeleton height={40} />
+        {[1, 2, 3, 4, 5].map((row) => (
+          <div key={row} className="grid grid-cols-6 gap-2">
+            {[1, 2, 3, 4, 5, 6].map((col) => (
+              <Skeleton key={col} height={64} />
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

@@ -22,6 +22,7 @@ import {
   Lock
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import Skeleton from 'react-loading-skeleton';
 import { ProfileTimetablesSkeleton } from '../../components/Skeletons';
 
 export default function ProfilePage() {
@@ -49,6 +50,7 @@ export default function ProfilePage() {
   const [renameText, setRenameText] = useState('');
 
   const fetchTimetables = async () => {
+    const start = Date.now();
     setLoading(true);
     setError(null);
     try {
@@ -57,6 +59,10 @@ export default function ProfilePage() {
     } catch (err) {
       setError(err.response?.data?.error?.message || err.message || 'Failed to load saved timetables');
     } finally {
+      const remaining = Math.max(0, 450 - (Date.now() - start));
+      if (remaining > 0) {
+        await new Promise((resolve) => setTimeout(resolve, remaining));
+      }
       setLoading(false);
     }
   };
@@ -295,7 +301,9 @@ export default function ProfilePage() {
       <div className="space-y-3">
         <div className="flex items-center space-x-2">
           <Pin className="w-4 h-4 text-sky-600" />
-          <h3 className="text-base font-bold text-slate-900">Pinned Timetables ({pinnedList.length})</h3>
+          <h3 className="text-base font-bold text-slate-900">
+            Pinned Timetables ({loading ? <Skeleton width={20} height={14} inline /> : pinnedList.length})
+          </h3>
         </div>
 
         {loading ? (

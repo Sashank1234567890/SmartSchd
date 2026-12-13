@@ -13,6 +13,7 @@ import { API } from '../../config/api';
 import { useAuth } from '../../context/AuthContext';
 import { simulateMoveConflicts, buildSwappedAssignments } from '../../utils/conflictChecker';
 import ConflictInspectorBanner from '../../components/ConflictInspectorBanner';
+import { TimetableDetailSkeleton, TimetableGeneratingSkeleton } from '../../components/Skeletons';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const ALGS = [
@@ -137,6 +138,11 @@ export default function TimetableViewer() {
   };
 
   useEffect(() => {
+    let cancelled = false;
+    let timerId = null;
+    const loadStart = Date.now();
+    setInitialLoading(true);
+
     const requests = [
       axios.get(`${API}/api/sections`),
       axios.get(`${API}/api/teachers`),
@@ -147,6 +153,7 @@ export default function TimetableViewer() {
     ];
 
     Promise.all(requests).then(async ([secR, teaR, subR, rmR, setR, listR]) => {
+      if (cancelled) return;
       const secs = secR.data.data || [];
       const teas = teaR.data.data || [];
       const rms = rmR.data.data || [];
@@ -180,7 +187,23 @@ export default function TimetableViewer() {
           navigate(`/timetables/${requestedTimetableId}`, { replace: true });
         }
       }
-    }).catch(() => {}).finally(() => setInitialLoading(false));
+    }).catch(() => {}).finally(() => {
+      if (cancelled) return;
+      const elapsed = Date.now() - loadStart;
+      const remaining = Math.max(0, 600 - elapsed);
+      if (remaining > 0) {
+        timerId = setTimeout(() => {
+          if (!cancelled) setInitialLoading(false);
+        }, remaining);
+      } else {
+        setInitialLoading(false);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      if (timerId) clearTimeout(timerId);
+    };
   }, [isAdmin, requestedTimetableId]);
 
   const handleLoadSavedRun = (runId) => {
@@ -1003,7 +1026,7 @@ export default function TimetableViewer() {
                   disabled={loading || sections.length === 0}
                   className="w-full flex items-center justify-center space-x-2 bg-sky-600 hover:bg-sky-700 disabled:bg-slate-400 text-white text-xs font-bold py-2.5 px-4 rounded-xl transition shadow-sm cursor-pointer"
                 >
-                  {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                  <Sparkles className={`w-4 h-4 ${loading ? 'animate-pulse' : ''}`} />
                   <span>{loading ? 'Generating...' : 'Generate Timetable'}</span>
                 </button>
               </div>
@@ -1016,19 +1039,24 @@ export default function TimetableViewer() {
               <span>{error}</span>
             </div>
           )}
-
-          {loading && (
-            <div className="p-8 bg-sky-50/70 border border-sky-200 rounded-xl text-center space-y-2">
-              <Loader2 className="w-8 h-8 text-sky-600 mx-auto animate-spin" />
-              <p className="text-sm font-bold text-slate-800">Generating Your Optimal Timetable...</p>
-              <p className="text-xs text-slate-500">
-                Resolving conflicts across {sections.length} sections, {rooms.length} rooms, and {teachers.length} faculty members. Opening timetable view automatically...
-              </p>
-            </div>
-          )}
         </div>
 
-        {userTimetables.length > 0 && (
+        {loading && (
+          <TimetableGeneratingSkeleton
+            message={`Generating optimal schedule across ${sections.length} sections, ${rooms.length} rooms, and ${teachers.length} faculty members...`}
+          />
+        )}
+
+        {initialLoading ? (
+          <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-3">
+            <div className="flex items-center justify-between">
+              <Skeleton width={220} height={18} />
+              <Skeleton width={120} height={16} />
+            </div>
+            <Skeleton height={54} />
+            <Skeleton height={54} />
+          </div>
+        ) : userTimetables.length > 0 && (
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
               <div className="flex items-center space-x-2">
@@ -1076,6 +1104,10 @@ export default function TimetableViewer() {
         )}
       </div>
     );
+  }
+
+  if (initialLoading) {
+    return <TimetableDetailSkeleton />;
   }
 
   return (
@@ -1212,7 +1244,7 @@ export default function TimetableViewer() {
             disabled={loading || (!isAdmin && sections.length === 0)}
             className="flex items-center space-x-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold py-1.5 px-4 rounded-lg transition shadow-xs disabled:opacity-50 cursor-pointer"
           >
-            {loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+            <Sparkles className={`w-3.5 h-3.5 ${loading ? 'animate-pulse' : ''}`} />
             <span>
               {loading
                 ? 'Generating Timetable...'
@@ -1656,15 +1688,9 @@ export default function TimetableViewer() {
       )}
 
       {loading && (
-        <div className="bg-white border border-slate-200 rounded-xl p-12 text-center shadow-xs">
-          <Loader2 className="w-10 h-10 text-sky-500 mx-auto mb-3 animate-spin" />
-          <h3 className="text-sm font-semibold text-slate-700">
-            {isAdmin ? 'Computing College Timetable...' : 'Generating Your Optimal Timetable...'}
-          </h3>
-          <p className="text-xs text-slate-400 mt-1">
-            Harmonizing schedules across {sections.length} sections, {rooms.length} rooms, and {teachers.length} faculty members.
-          </p>
-        </div>
+        <TimetableGeneratingSkeleton
+          message={`Harmonizing schedules across ${sections.length} sections, ${rooms.length} rooms, and ${teachers.length} faculty members...`}
+        />
       )}
     </div>
   );

@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { Cpu, Play, CheckCircle, XCircle, Loader2, RefreshCw, Building } from 'lucide-react';
+import Skeleton from 'react-loading-skeleton';
+import { Cpu, Play, CheckCircle, XCircle, Building } from 'lucide-react';
 import { API } from '../../config/api';
+import { TimetableGeneratingSkeleton } from '../../components/Skeletons';
 const ALGORITHMS = [
   { value: 'combined', label: 'Combined / Hybrid (Graph + Backtracking)', desc: 'DSATUR graph conflict coloring + symmetry-breaking backtracking allotment (Recommended)' },
   { value: 'greedy', label: 'Greedy Heuristic', desc: 'Fast heuristic, distributes classes evenly across days' },
@@ -11,6 +13,7 @@ const ALGORITHMS = [
 
 export default function GenerationLab() {
   const [sections, setSections] = useState([]);
+  const [initialLoading, setInitialLoading] = useState(true);
   const [selectedSection, setSelectedSection] = useState('ALL'); // 'ALL' = Whole College
   const [algorithm, setAlgorithm] = useState('greedy');
   const [params, setParams] = useState({ nodeLimit: 100000, timeLimitMs: 25000 });
@@ -20,10 +23,28 @@ export default function GenerationLab() {
   const [history, setHistory] = useState([]);
 
   useEffect(() => {
+    let cancelled = false;
+    let timerId = null;
+    const start = Date.now();
     axios.get(`${API}/api/sections`).then(r => {
+      if (cancelled) return;
       const list = r.data.data || [];
       setSections(list);
-    }).catch(() => {});
+    }).catch(() => {}).finally(() => {
+      if (cancelled) return;
+      const remaining = Math.max(0, 450 - (Date.now() - start));
+      if (remaining > 0) {
+        timerId = setTimeout(() => {
+          if (!cancelled) setInitialLoading(false);
+        }, remaining);
+      } else {
+        setInitialLoading(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+      if (timerId) clearTimeout(timerId);
+    };
   }, []);
 
   const handleGenerate = async () => {
@@ -73,20 +94,24 @@ export default function GenerationLab() {
               <Building className="w-4 h-4 text-sky-600" />
               <span>1. Target Scope</span>
             </h3>
-            <select
-              value={selectedSection}
-              onChange={e => setSelectedSection(e.target.value)}
-              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white"
-            >
-              <option value="ALL">🏛 Whole College (All 25 Batches / 7 Branches)</option>
-              {Object.entries(groupedSections).map(([dept, secs]) => (
-                <optgroup key={dept} label={`── ${dept} ──`}>
-                  {secs.map(s => (
-                    <option key={s._id} value={s._id}>{s.name} ({s.studentCount} students)</option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
+            {initialLoading ? (
+              <Skeleton height={38} />
+            ) : (
+              <select
+                value={selectedSection}
+                onChange={e => setSelectedSection(e.target.value)}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white"
+              >
+                <option value="ALL">Whole College ({sections.length} Sections)</option>
+                {Object.entries(groupedSections).map(([dept, secs]) => (
+                  <optgroup key={dept} label={`── ${dept} ──`}>
+                    {secs.map(s => (
+                      <option key={s._id} value={s._id}>{s.name} ({s.studentCount} students)</option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            )}
             <p className="text-[11px] text-slate-500">
               {selectedSection === 'ALL'
                 ? 'Schedules CSE-A, CSE-B, ECE-A, and ME-A simultaneously, handling shared professors and 2-hr labs/sports.'
@@ -126,9 +151,9 @@ export default function GenerationLab() {
             </div>
           )}
 
-          <button onClick={handleGenerate} disabled={loading}
+          <button onClick={handleGenerate} disabled={loading || initialLoading}
             className="w-full flex items-center justify-center space-x-2 bg-sky-600 hover:bg-sky-700 disabled:bg-slate-400 text-white font-semibold py-3 px-4 rounded-xl transition shadow">
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+            <Play className={`w-4 h-4 ${loading ? 'animate-pulse' : ''}`} />
             <span>{loading ? 'Generating...' : selectedSection === 'ALL' ? 'Generate Whole College Timetable' : 'Generate Timetable'}</span>
           </button>
         </div>
@@ -249,11 +274,9 @@ export default function GenerationLab() {
           )}
 
           {loading && (
-            <div className="bg-white border border-slate-200 rounded-xl p-12 text-center">
-              <Loader2 className="w-10 h-10 text-sky-500 mx-auto mb-3 animate-spin" />
-              <h3 className="text-sm font-semibold text-slate-700">Solving Timetable with {algorithm.toUpperCase()}...</h3>
-              <p className="text-xs text-slate-400 mt-1">Enforcing hard constraints H1-H11, 2-hour labs, and day distribution across college.</p>
-            </div>
+            <TimetableGeneratingSkeleton
+              message={`Solving timetable with ${algorithm.toUpperCase()} across hard constraints and day distribution...`}
+            />
           )}
         </div>
       </div>

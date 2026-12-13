@@ -9,7 +9,7 @@ import './index.css';
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <SkeletonTheme baseColor="#e2e8f0" highlightColor="#f8fafc" borderRadius="0.75rem">
+    <SkeletonTheme baseColor="#dbe3ee" highlightColor="#f1f5f9" borderRadius="0.75rem">
       <BrowserRouter>
         <App />
       </BrowserRouter>
