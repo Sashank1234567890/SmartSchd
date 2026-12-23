@@ -47,7 +47,6 @@ export default function AlgorithmComparison() {
   const [pastComparisons, setPastComparisons] = useState([]);
   const [selectedComparisonId, setSelectedComparisonId] = useState('');
   const [error, setError] = useState(null);
-  const [periods, setPeriods] = useState([]);
   const [showTuning, setShowTuning] = useState(false);
   const [hyperparams, setHyperparams] = useState(() => ({
     ...DEFAULT_HYPERPARAMS,
@@ -64,16 +63,12 @@ export default function AlgorithmComparison() {
       setSections(secRes.data.data || []);
       const s = setRes.data.data;
       if (s) {
-        if (Array.isArray(s.periods)) setPeriods(s.periods);
         setHyperparams(prev => ({
           ...prev,
           maxConsecutivePeriods: typeof s.constraintConfig?.maxConsecutivePeriods === 'number'
             ? s.constraintConfig.maxConsecutivePeriods : prev.maxConsecutivePeriods,
           maxConsecutiveStudentPeriods: typeof s.constraintConfig?.maxConsecutiveStudentPeriods === 'number'
             ? s.constraintConfig.maxConsecutiveStudentPeriods : prev.maxConsecutiveStudentPeriods,
-          preferredTimeWindow: s.constraintConfig?.preferredTimeWindow || prev.preferredTimeWindow,
-          preferredPeriodIndices: Array.isArray(s.constraintConfig?.preferredPeriodIndices)
-            ? s.constraintConfig.preferredPeriodIndices : prev.preferredPeriodIndices,
           avoidSameSubjectSameDay: typeof s.constraintConfig?.avoidSameSubjectSameDay === 'boolean'
             ? s.constraintConfig.avoidSameSubjectSameDay : prev.avoidSameSubjectSameDay,
           weights: {
@@ -117,8 +112,6 @@ export default function AlgorithmComparison() {
         constraintConfig: {
           maxConsecutivePeriods: hyperparams.maxConsecutivePeriods,
           maxConsecutiveStudentPeriods: hyperparams.maxConsecutiveStudentPeriods,
-          preferredTimeWindow: hyperparams.preferredTimeWindow,
-          preferredPeriodIndices: hyperparams.preferredPeriodIndices,
           avoidSameSubjectSameDay: hyperparams.avoidSameSubjectSameDay,
           weights: hyperparams.weights
         },
@@ -283,7 +276,6 @@ export default function AlgorithmComparison() {
           compact
           config={hyperparams}
           onChange={setHyperparams}
-          periods={periods}
           onResetDefaults={() => setHyperparams({ ...DEFAULT_HYPERPARAMS, weights: { ...DEFAULT_HYPERPARAMS.weights } })}
         />
       )}

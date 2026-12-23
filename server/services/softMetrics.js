@@ -11,7 +11,7 @@ function standardDeviation(array) {
   return Math.sqrt(variance);
 }
 
-function computeSoftMetrics(assignments, { sections = [], teachers = [], subjects = [], periods = [], dayTimings = [], workingDays = [], maxConsecutivePeriods = 3, maxConsecutiveStudentPeriods = 4, preferredPeriodIndices = [], numDays = 5 } = {}) {
+function computeSoftMetrics(assignments, { sections = [], teachers = [], subjects = [], periods = [], dayTimings = [], workingDays = [], maxConsecutivePeriods = 3, maxConsecutiveStudentPeriods = 4, numDays = 5 } = {}) {
   if (!Array.isArray(assignments) || assignments.length === 0) {
     return {
       facultyLoadStdDev: 0,
@@ -192,7 +192,7 @@ function computeSoftMetrics(assignments, { sections = [], teachers = [], subject
     }
   }
 
-  // Track preferred slot hits/misses (teacher preferredSlots + global preferredPeriodIndices)
+  // Track preferred slot hits/misses against per-teacher preferredSlots (S4)
   const teacherPrefMap = new Map();
   for (const t of teachers) {
     const s = new Set();
@@ -205,7 +205,6 @@ function computeSoftMetrics(assignments, { sections = [], teachers = [], subject
     }
     teacherPrefMap.set(t._id.toString(), s);
   }
-  const globalPrefSet = new Set(Array.isArray(preferredPeriodIndices) ? preferredPeriodIndices : []);
   let preferredSlotMatches = 0;
   let preferredSlotMisses = 0;
   for (const a of assignments) {
@@ -214,12 +213,11 @@ function computeSoftMetrics(assignments, { sections = [], teachers = [], subject
     const startP = a.startPeriod !== undefined ? a.startPeriod : a.period;
     const dur = a.durationPeriods || 1;
     const tPref = tchId ? teacherPrefMap.get(tchId) : null;
-    const hasCriteria = (tPref && tPref.size > 0) || globalPrefSet.size > 0;
-    if (!hasCriteria || day === undefined || startP === undefined) continue;
+    if (!tPref || tPref.size === 0 || day === undefined || startP === undefined) continue;
 
     let hit = false;
     for (let off = 0; off < dur; off++) {
-      if ((tPref && tPref.has(`${day}:${startP + off}`)) || globalPrefSet.has(startP + off)) {
+      if (tPref.has(`${day}:${startP + off}`)) {
         hit = true;
         break;
       }

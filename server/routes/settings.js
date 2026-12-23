@@ -92,16 +92,6 @@ router.put('/', async (req, res, next) => {
       if (typeof constraintConfig.maxConsecutiveStudentPeriods === 'number') {
         settings.constraintConfig.maxConsecutiveStudentPeriods = Math.min(6, Math.max(2, constraintConfig.maxConsecutiveStudentPeriods));
       }
-      if (['any', 'morning', 'midday', 'afternoon'].includes(constraintConfig.preferredTimeWindow)) {
-        settings.constraintConfig.preferredTimeWindow = constraintConfig.preferredTimeWindow;
-      }
-      if (Array.isArray(constraintConfig.preferredPeriodIndices)) {
-        settings.constraintConfig.preferredPeriodIndices = [...new Set(
-          constraintConfig.preferredPeriodIndices
-            .map(n => parseInt(n, 10))
-            .filter(n => Number.isFinite(n) && n >= 0 && n < 20)
-        )].sort((a, b) => a - b);
-      }
       if (typeof constraintConfig.avoidSameSubjectSameDay === 'boolean') {
         settings.constraintConfig.avoidSameSubjectSameDay = constraintConfig.avoidSameSubjectSameDay;
       }

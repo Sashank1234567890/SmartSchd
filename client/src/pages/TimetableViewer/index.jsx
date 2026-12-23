@@ -105,9 +105,6 @@ export default function TimetableViewer() {
         ? s.constraintConfig.maxConsecutivePeriods : prev.maxConsecutivePeriods,
       maxConsecutiveStudentPeriods: typeof s.constraintConfig?.maxConsecutiveStudentPeriods === 'number'
         ? s.constraintConfig.maxConsecutiveStudentPeriods : prev.maxConsecutiveStudentPeriods,
-      preferredTimeWindow: s.constraintConfig?.preferredTimeWindow || prev.preferredTimeWindow,
-      preferredPeriodIndices: Array.isArray(s.constraintConfig?.preferredPeriodIndices)
-        ? s.constraintConfig.preferredPeriodIndices : prev.preferredPeriodIndices,
       avoidSameSubjectSameDay: typeof s.constraintConfig?.avoidSameSubjectSameDay === 'boolean'
         ? s.constraintConfig.avoidSameSubjectSameDay : prev.avoidSameSubjectSameDay,
       weights: {
@@ -245,8 +242,6 @@ export default function TimetableViewer() {
     constraintConfig: {
       maxConsecutivePeriods: hyperparams.maxConsecutivePeriods,
       maxConsecutiveStudentPeriods: hyperparams.maxConsecutiveStudentPeriods,
-      preferredTimeWindow: hyperparams.preferredTimeWindow,
-      preferredPeriodIndices: hyperparams.preferredPeriodIndices,
       avoidSameSubjectSameDay: hyperparams.avoidSameSubjectSameDay,
       weights: hyperparams.weights
     },
@@ -1148,7 +1143,7 @@ export default function TimetableViewer() {
                   >
                     <Sliders className="w-3.5 h-3.5 text-sky-600" />
                     <span>
-                      Hyperparameters (Max Consec: {hyperparams.maxConsecutivePeriods}T/{hyperparams.maxConsecutiveStudentPeriods}S &bull; Slot Pref: {hyperparams.preferredTimeWindow})
+                      Hyperparameters (Consecutive: {hyperparams.maxConsecutivePeriods}T / {hyperparams.maxConsecutiveStudentPeriods}S &bull; Preferred Slots Weight: {hyperparams.weights?.preferredSlots ?? 1})
                     </span>
                     {showTuning ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                   </button>
@@ -1165,7 +1160,6 @@ export default function TimetableViewer() {
                       compact
                       config={hyperparams}
                       onChange={setHyperparams}
-                      periods={periodLabels}
                       onSaveDefaults={handleSaveHyperparamDefaults}
                       saving={savingTuning}
                       savedMsg={tuningSavedMsg}
@@ -1485,13 +1479,12 @@ export default function TimetableViewer() {
             >
               <Sliders className="w-3.5 h-3.5 text-sky-600" />
               <span>
-                Hyperparameters (Consecutive: {hyperparams.maxConsecutivePeriods}T / {hyperparams.maxConsecutiveStudentPeriods}S &bull; Preferred Slots: {hyperparams.preferredTimeWindow}
-                {hyperparams.preferredPeriodIndices.length > 0 ? ` [${hyperparams.preferredPeriodIndices.map(i => `P${i + 1}`).join(',')}]` : ''})
+                Hyperparameters (Consecutive: {hyperparams.maxConsecutivePeriods}T / {hyperparams.maxConsecutiveStudentPeriods}S &bull; Preferred Slots Weight: {hyperparams.weights?.preferredSlots ?? 1})
               </span>
               {showTuning ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
             </button>
             <span className="text-[11px] text-slate-400">
-              Tune consecutive limits, preferred time slots & weights before generating
+              Tune consecutive limits, teacher preferred slot priority & weights before generating
             </span>
           </div>
 
@@ -1501,7 +1494,6 @@ export default function TimetableViewer() {
                 compact
                 config={hyperparams}
                 onChange={setHyperparams}
-                periods={periodLabels}
                 onSaveDefaults={handleSaveHyperparamDefaults}
                 saving={savingTuning}
                 savedMsg={tuningSavedMsg}

@@ -87,16 +87,6 @@ function buildEffectiveHyperparams(dbSettings, reqConstraintConfig = {}, reqPara
     : (typeof reqParams?.maxConsecutiveStudentPeriods === 'number'
       ? reqParams.maxConsecutiveStudentPeriods
       : (dbSettings.constraintConfig?.maxConsecutiveStudentPeriods || 4));
-  const effectivePrefWindow = ['any', 'morning', 'midday', 'afternoon'].includes(reqConstraintConfig?.preferredTimeWindow)
-    ? reqConstraintConfig.preferredTimeWindow
-    : (['any', 'morning', 'midday', 'afternoon'].includes(reqParams?.preferredTimeWindow)
-      ? reqParams.preferredTimeWindow
-      : (dbSettings.constraintConfig?.preferredTimeWindow || 'any'));
-  const effectivePrefPeriods = Array.isArray(reqConstraintConfig?.preferredPeriodIndices)
-    ? reqConstraintConfig.preferredPeriodIndices
-    : (Array.isArray(reqParams?.preferredPeriodIndices)
-      ? reqParams.preferredPeriodIndices
-      : (dbSettings.constraintConfig?.preferredPeriodIndices || []));
   const effectiveAvoidSameSubj = typeof reqConstraintConfig?.avoidSameSubjectSameDay === 'boolean'
     ? reqConstraintConfig.avoidSameSubjectSameDay
     : (typeof reqParams?.avoidSameSubjectSameDay === 'boolean'
@@ -107,8 +97,6 @@ function buildEffectiveHyperparams(dbSettings, reqConstraintConfig = {}, reqPara
     weights: effectiveWeights,
     maxConsecutivePeriods: effectiveMaxConsec,
     maxConsecutiveStudentPeriods: effectiveMaxStudentConsec,
-    preferredTimeWindow: effectivePrefWindow,
-    preferredPeriodIndices: effectivePrefPeriods,
     avoidSameSubjectSameDay: effectiveAvoidSameSubj
   };
 
@@ -250,7 +238,6 @@ router.post('/auto', async (req, res) => {
           workingDays: settings.workingDays,
           maxConsecutivePeriods: effectiveConstraintConfig.maxConsecutivePeriods,
           maxConsecutiveStudentPeriods: effectiveConstraintConfig.maxConsecutiveStudentPeriods,
-          preferredPeriodIndices: effectiveConstraintConfig.preferredPeriodIndices,
           numDays: settings.workingDays ? settings.workingDays.length : 5
         });
 
@@ -468,7 +455,6 @@ router.post('/compare', requireAdmin, async (req, res) => {
         workingDays: settings.workingDays,
         maxConsecutivePeriods: effectiveConstraintConfig.maxConsecutivePeriods,
         maxConsecutiveStudentPeriods: effectiveConstraintConfig.maxConsecutiveStudentPeriods,
-        preferredPeriodIndices: effectiveConstraintConfig.preferredPeriodIndices,
         numDays: settings.workingDays ? settings.workingDays.length : 5
       });
 
@@ -641,7 +627,6 @@ router.post('/:algorithm', requireAdmin, async (req, res) => {
       workingDays: settings.workingDays,
       maxConsecutivePeriods: effectiveConstraintConfig.maxConsecutivePeriods,
       maxConsecutiveStudentPeriods: effectiveConstraintConfig.maxConsecutiveStudentPeriods,
-      preferredPeriodIndices: effectiveConstraintConfig.preferredPeriodIndices,
       numDays: settings.workingDays ? settings.workingDays.length : 5
     });
 

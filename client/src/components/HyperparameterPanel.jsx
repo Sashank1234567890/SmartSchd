@@ -1,11 +1,10 @@
 import React from 'react';
-import { Sliders, Save, RotateCcw, Clock, Layers, Sparkles } from 'lucide-react';
+import { Sliders, Save, RotateCcw, Layers, Sparkles, Star } from 'lucide-react';
+import { Link } from 'react-router-dom';
 
 export const DEFAULT_HYPERPARAMS = {
   maxConsecutivePeriods: 3,
   maxConsecutiveStudentPeriods: 4,
-  preferredTimeWindow: 'any',
-  preferredPeriodIndices: [],
   avoidSameSubjectSameDay: true,
   weights: {
     consecutiveTeaching: 1,
@@ -22,11 +21,11 @@ export const DEFAULT_HYPERPARAMS = {
 const WEIGHT_META = {
   consecutiveTeaching: {
     label: 'Consecutive Class Avoidance',
-    desc: 'Penalizes back-to-back streaks exceeding the consecutive limit'
+    desc: 'Penalizes back-to-back streaks exceeding the teacher/student consecutive limit'
   },
   preferredSlots: {
-    label: 'Preferred Slots Priority',
-    desc: 'Honors faculty preferred slots, time window & selected period pills'
+    label: 'Teacher Preferred Slots Priority',
+    desc: 'How strongly the solver honors each teacher’s Preferred Slots set in Faculty data'
   },
   gaps: {
     label: 'Minimize Student Idle Gaps',
@@ -38,7 +37,7 @@ const WEIGHT_META = {
   },
   distribution: {
     label: 'Weekly Subject Spread',
-    desc: 'Balances total daily classes evenly across Monday–Friday'
+    desc: 'Balances total daily classes evenly across working days'
   },
   earlyLate: {
     label: 'Avoid Extreme Edge Periods',
@@ -46,17 +45,9 @@ const WEIGHT_META = {
   }
 };
 
-const TIME_WINDOWS = [
-  { value: 'any', label: 'Balanced (Any Slot)' },
-  { value: 'morning', label: 'Morning Priority' },
-  { value: 'midday', label: 'Mid-Day Focus' },
-  { value: 'afternoon', label: 'Afternoon Priority' }
-];
-
 export default function HyperparameterPanel({
   config,
   onChange,
-  periods = [],
   onSaveDefaults,
   saving = false,
   savedMsg = null,
@@ -71,23 +62,6 @@ export default function HyperparameterPanel({
       ...DEFAULT_HYPERPARAMS.weights,
       ...(config?.weights || {})
     }
-  };
-
-  const teachingPeriods = (Array.isArray(periods) ? periods : [])
-    .map((p, idx) => ({
-      idx,
-      label: p.label || `P${idx + 1}`,
-      timeRange: p.timeRange || (p.start && p.end ? `${p.start}–${p.end}` : ''),
-      isBreak: !!p.isBreak
-    }))
-    .filter(p => !p.isBreak);
-
-  const togglePreferredPeriod = (idx) => {
-    const current = Array.isArray(safeConfig.preferredPeriodIndices) ? safeConfig.preferredPeriodIndices : [];
-    const next = current.includes(idx)
-      ? current.filter(i => i !== idx)
-      : [...current, idx].sort((a, b) => a - b);
-    onChange({ ...safeConfig, preferredPeriodIndices: next });
   };
 
   return (
@@ -158,75 +132,17 @@ export default function HyperparameterPanel({
         </div>
       </div>
 
-      {/* Preferred Slots Settings */}
-      <div className="bg-white border border-slate-200 rounded-lg p-3.5 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h4 className="text-xs font-bold text-slate-800 flex items-center space-x-1.5">
-              <Clock className="w-3.5 h-3.5 text-amber-600" />
-              <span>Preferred Time Slot Parameters</span>
-            </h4>
-            <p className="text-[11px] text-slate-500">
-              Combines global time window, selected period pills, and individual faculty preferred slots.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            {TIME_WINDOWS.map((win) => (
-              <button
-                key={win.value}
-                type="button"
-                onClick={() => onChange({ ...safeConfig, preferredTimeWindow: win.value })}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition cursor-pointer ${
-                  safeConfig.preferredTimeWindow === win.value
-                    ? 'bg-amber-500 text-white border-amber-600 shadow-2xs'
-                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                }`}
-              >
-                {win.label}
-              </button>
-            ))}
-          </div>
+      {/* Info Banner on Teacher Preferred Slots */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-amber-50/70 border border-amber-200 rounded-lg text-[11px] text-amber-900">
+        <div className="flex items-center space-x-1.5">
+          <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500 shrink-0" />
+          <span>
+            Per-teacher preferred slots are configured in <strong>Faculty Data</strong>; use the <strong>Teacher Preferred Slots Priority</strong> slider below to tune how strictly the solver follows them.
+          </span>
         </div>
-
-        {teachingPeriods.length > 0 && (
-          <div className="pt-2 border-t border-slate-100">
-            <div className="flex items-center justify-between mb-1.5">
-              <span className="text-[11px] font-semibold text-slate-600">
-                Preferred Period Slots (click to prioritize specific periods):
-              </span>
-              {safeConfig.preferredPeriodIndices.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => onChange({ ...safeConfig, preferredPeriodIndices: [] })}
-                  className="text-[10px] font-semibold text-sky-600 hover:underline cursor-pointer"
-                >
-                  Clear selected ({safeConfig.preferredPeriodIndices.length})
-                </button>
-              )}
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {teachingPeriods.map((p) => {
-                const active = safeConfig.preferredPeriodIndices.includes(p.idx);
-                return (
-                  <button
-                    key={p.idx}
-                    type="button"
-                    onClick={() => togglePreferredPeriod(p.idx)}
-                    title={p.timeRange || p.label}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition cursor-pointer ${
-                      active
-                        ? 'bg-sky-600 text-white border-sky-700'
-                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                    }`}
-                  >
-                    {p.label}{p.timeRange ? ` (${p.timeRange})` : ''}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
+        <Link to="/data" className="font-bold text-amber-800 hover:underline shrink-0">
+          Edit Faculty Data →
+        </Link>
       </div>
 
       {/* Soft Constraint Weights (0-10) */}

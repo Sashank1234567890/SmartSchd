@@ -273,9 +273,6 @@ export default function SettingsPage() {
             ? data.constraintConfig.maxConsecutivePeriods : prev.maxConsecutivePeriods,
           maxConsecutiveStudentPeriods: typeof data.constraintConfig?.maxConsecutiveStudentPeriods === 'number'
             ? data.constraintConfig.maxConsecutiveStudentPeriods : prev.maxConsecutiveStudentPeriods,
-          preferredTimeWindow: data.constraintConfig?.preferredTimeWindow || prev.preferredTimeWindow,
-          preferredPeriodIndices: Array.isArray(data.constraintConfig?.preferredPeriodIndices)
-            ? data.constraintConfig.preferredPeriodIndices : prev.preferredPeriodIndices,
           avoidSameSubjectSameDay: typeof data.constraintConfig?.avoidSameSubjectSameDay === 'boolean'
             ? data.constraintConfig.avoidSameSubjectSameDay : prev.avoidSameSubjectSameDay,
           weights: {
@@ -512,8 +509,6 @@ export default function SettingsPage() {
         weights: hyperparams.weights,
         maxConsecutivePeriods: parseInt(hyperparams.maxConsecutivePeriods, 10) || 3,
         maxConsecutiveStudentPeriods: parseInt(hyperparams.maxConsecutiveStudentPeriods, 10) || 4,
-        preferredTimeWindow: hyperparams.preferredTimeWindow || 'any',
-        preferredPeriodIndices: Array.isArray(hyperparams.preferredPeriodIndices) ? hyperparams.preferredPeriodIndices : [],
         avoidSameSubjectSameDay: hyperparams.avoidSameSubjectSameDay !== false
       },
       engineDefaults: {
@@ -952,7 +947,6 @@ export default function SettingsPage() {
         <HyperparameterPanel
           config={hyperparams}
           onChange={setHyperparams}
-          periods={templates[0]?.periods || []}
           onResetDefaults={() => setHyperparams({
             ...DEFAULT_HYPERPARAMS,
             weights: { ...DEFAULT_HYPERPARAMS.weights },
