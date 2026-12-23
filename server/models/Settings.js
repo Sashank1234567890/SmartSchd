@@ -84,7 +84,15 @@ const settingsSchema = new mongoose.Schema({
       distribution: { type: Number, default: 1 },
       earlyLate: { type: Number, default: 1 }
     },
-    maxConsecutivePeriods: { type: Number, default: 3 }
+    maxConsecutivePeriods: { type: Number, default: 3 },
+    maxConsecutiveStudentPeriods: { type: Number, default: 4 },
+    preferredTimeWindow: {
+      type: String,
+      enum: ['any', 'morning', 'midday', 'afternoon'],
+      default: 'any'
+    },
+    preferredPeriodIndices: { type: [Number], default: [] },
+    avoidSameSubjectSameDay: { type: Boolean, default: true }
   },
   engineDefaults: {
     backtrackingTimeLimitMs: { type: Number, default: 10000 },
@@ -114,7 +122,11 @@ settingsSchema.statics.getSingleton = async function(ownerId = null) {
           distribution: 1,
           earlyLate: 1
         },
-        maxConsecutivePeriods: 3
+        maxConsecutivePeriods: 3,
+        maxConsecutiveStudentPeriods: 4,
+        preferredTimeWindow: 'any',
+        preferredPeriodIndices: [],
+        avoidSameSubjectSameDay: true
       },
       engineDefaults: {
         backtrackingTimeLimitMs: 10000,

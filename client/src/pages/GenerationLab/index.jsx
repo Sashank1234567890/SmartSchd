@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import Skeleton from 'react-loading-skeleton';
-import { Cpu, Play, CheckCircle, XCircle, Building } from 'lucide-react';
+import { Cpu, Play, CheckCircle, XCircle, Building, RefreshCw, Sliders } from 'lucide-react';
 import { API } from '../../config/api';
 import { TimetableGeneratingSkeleton } from '../../components/Skeletons';
+import HyperparameterPanel, { DEFAULT_HYPERPARAMS } from '../../components/HyperparameterPanel';
 const ALGORITHMS = [
   { value: 'combined', label: 'Combined / Hybrid (Graph + Backtracking)', desc: 'DSATUR graph conflict coloring + symmetry-breaking backtracking allotment (Recommended)' },
   { value: 'greedy', label: 'Greedy Heuristic', desc: 'Fast heuristic, distributes classes evenly across days' },
@@ -15,8 +16,16 @@ export default function GenerationLab() {
   const [sections, setSections] = useState([]);
   const [initialLoading, setInitialLoading] = useState(true);
   const [selectedSection, setSelectedSection] = useState('ALL'); // 'ALL' = Whole College
-  const [algorithm, setAlgorithm] = useState('greedy');
-  const [params, setParams] = useState({ nodeLimit: 100000, timeLimitMs: 25000 });
+  const [algorithm, setAlgorithm] = useState('combined');
+  const [periods, setPeriods] = useState([]);
+  const [hyperparams, setHyperparams] = useState(() => ({
+    ...DEFAULT_HYPERPARAMS,
+    weights: { ...DEFAULT_HYPERPARAMS.weights },
+    timeLimitMs: 25000
+  }));
+  const [showTuning, setShowTuning] = useState(true);
+  const [savingTuning, setSavingTuning] = useState(false);
+  const [tuningSavedMsg, setTuningSavedMsg] = useState(null);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
@@ -26,10 +35,35 @@ export default function GenerationLab() {
     let cancelled = false;
     let timerId = null;
     const start = Date.now();
-    axios.get(`${API}/api/sections`).then(r => {
+    Promise.all([
+      axios.get(`${API}/api/sections`),
+      axios.get(`${API}/api/settings`)
+    ]).then(([secRes, setRes]) => {
       if (cancelled) return;
-      const list = r.data.data || [];
+      const list = secRes.data.data || [];
       setSections(list);
+      const s = setRes.data.data;
+      if (s) {
+        if (Array.isArray(s.periods)) setPeriods(s.periods);
+        setHyperparams(prev => ({
+          ...prev,
+          maxConsecutivePeriods: typeof s.constraintConfig?.maxConsecutivePeriods === 'number'
+            ? s.constraintConfig.maxConsecutivePeriods : prev.maxConsecutivePeriods,
+          maxConsecutiveStudentPeriods: typeof s.constraintConfig?.maxConsecutiveStudentPeriods === 'number'
+            ? s.constraintConfig.maxConsecutiveStudentPeriods : prev.maxConsecutiveStudentPeriods,
+          preferredTimeWindow: s.constraintConfig?.preferredTimeWindow || prev.preferredTimeWindow,
+          preferredPeriodIndices: Array.isArray(s.constraintConfig?.preferredPeriodIndices)
+            ? s.constraintConfig.preferredPeriodIndices : prev.preferredPeriodIndices,
+          avoidSameSubjectSameDay: typeof s.constraintConfig?.avoidSameSubjectSameDay === 'boolean'
+            ? s.constraintConfig.avoidSameSubjectSameDay : prev.avoidSameSubjectSameDay,
+          weights: {
+            ...prev.weights,
+            ...(s.constraintConfig?.weights || {})
+          },
+          timeLimitMs: s.engineDefaults?.backtrackingTimeLimitMs || prev.timeLimitMs,
+          nodeLimit: s.engineDefaults?.backtrackingNodeLimit || prev.nodeLimit
+        }));
+      }
     }).catch(() => {}).finally(() => {
       if (cancelled) return;
       const remaining = Math.max(0, 450 - (Date.now() - start));
@@ -47,13 +81,53 @@ export default function GenerationLab() {
     };
   }, []);
 
+  const handleSaveDefaults = async () => {
+    setSavingTuning(true);
+    try {
+      await axios.put(`${API}/api/settings`, {
+        constraintConfig: {
+          maxConsecutivePeriods: hyperparams.maxConsecutivePeriods,
+          maxConsecutiveStudentPeriods: hyperparams.maxConsecutiveStudentPeriods,
+          preferredTimeWindow: hyperparams.preferredTimeWindow,
+          preferredPeriodIndices: hyperparams.preferredPeriodIndices,
+          avoidSameSubjectSameDay: hyperparams.avoidSameSubjectSameDay,
+          weights: hyperparams.weights
+        },
+        engineDefaults: {
+          backtrackingTimeLimitMs: hyperparams.timeLimitMs,
+          backtrackingNodeLimit: hyperparams.nodeLimit
+        }
+      });
+      setTuningSavedMsg('Saved!');
+      setTimeout(() => setTuningSavedMsg(null), 2500);
+    } catch {
+      // Ignore inline error
+    } finally {
+      setSavingTuning(false);
+    }
+  };
+
   const handleGenerate = async () => {
     setLoading(true);
     setError(null);
     setResult(null);
     try {
       const sectionIds = selectedSection === 'ALL' ? [] : [selectedSection];
-      const body = { sectionIds, params: algorithm === 'backtracking' ? params : {} };
+      const body = {
+        sectionIds,
+        constraintConfig: {
+          maxConsecutivePeriods: hyperparams.maxConsecutivePeriods,
+          maxConsecutiveStudentPeriods: hyperparams.maxConsecutiveStudentPeriods,
+          preferredTimeWindow: hyperparams.preferredTimeWindow,
+          preferredPeriodIndices: hyperparams.preferredPeriodIndices,
+          avoidSameSubjectSameDay: hyperparams.avoidSameSubjectSameDay,
+          weights: hyperparams.weights
+        },
+        params: {
+          nodeLimit: hyperparams.nodeLimit,
+          timeLimitMs: hyperparams.timeLimitMs
+        }
+      };
       const res = await axios.post(`${API}/api/generate/${algorithm}`, body);
       setResult(res.data.data);
       setHistory(prev => [{ ...res.data.data, algorithm, targetName: selectedSection === 'ALL' ? 'Whole College' : sections.find(s => s._id === selectedSection)?.name, ts: new Date().toISOString() }, ...prev].slice(0, 10));
@@ -133,23 +207,31 @@ export default function GenerationLab() {
             ))}
           </div>
 
-          {algorithm === 'backtracking' && (
-            <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-              <h3 className="text-sm font-semibold text-slate-800">Backtracking Parameters</h3>
-              <label className="block text-xs text-slate-600">
-                Node Limit
-                <input type="number" value={params.nodeLimit}
-                  onChange={e => setParams(p => ({ ...p, nodeLimit: +e.target.value }))}
-                  className="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
-              </label>
-              <label className="block text-xs text-slate-600">
-                Time Limit (ms)
-                <input type="number" value={params.timeLimitMs}
-                  onChange={e => setParams(p => ({ ...p, timeLimitMs: +e.target.value }))}
-                  className="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
-              </label>
-            </div>
-          )}
+          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+            <button
+              type="button"
+              onClick={() => setShowTuning(v => !v)}
+              className="w-full flex items-center justify-between text-sm font-semibold text-slate-800 cursor-pointer"
+            >
+              <span className="flex items-center space-x-2">
+                <Sliders className="w-4 h-4 text-sky-600" />
+                <span>3. Hyperparameters & Tuning</span>
+              </span>
+              <span className="text-[11px] font-medium text-sky-600">{showTuning ? 'Hide' : 'Expand'}</span>
+            </button>
+
+            {showTuning && (
+              <HyperparameterPanel
+                config={hyperparams}
+                onChange={setHyperparams}
+                periods={periods}
+                onSaveDefaults={handleSaveDefaults}
+                saving={savingTuning}
+                savedMsg={tuningSavedMsg}
+                onResetDefaults={() => setHyperparams({ ...DEFAULT_HYPERPARAMS, weights: { ...DEFAULT_HYPERPARAMS.weights }, timeLimitMs: 25000 })}
+              />
+            )}
+          </div>
 
           <button onClick={handleGenerate} disabled={loading || initialLoading}
             className="w-full flex items-center justify-center space-x-2 bg-sky-600 hover:bg-sky-700 disabled:bg-slate-400 text-white font-semibold py-3 px-4 rounded-xl transition shadow">

@@ -19,9 +19,11 @@ import {
   GitFork,
   HelpCircle,
   FileCheck2,
-  Calendar
+  Calendar,
+  Sliders
 } from 'lucide-react';
 import { API } from '../../config/api';
+import HyperparameterPanel, { DEFAULT_HYPERPARAMS } from '../../components/HyperparameterPanel';
 
 const ALGO_COLORS = {
   combined: '#8b5cf6',       // Purple 500
@@ -45,14 +47,43 @@ export default function AlgorithmComparison() {
   const [pastComparisons, setPastComparisons] = useState([]);
   const [selectedComparisonId, setSelectedComparisonId] = useState('');
   const [error, setError] = useState(null);
+  const [periods, setPeriods] = useState([]);
+  const [showTuning, setShowTuning] = useState(false);
+  const [hyperparams, setHyperparams] = useState(() => ({
+    ...DEFAULT_HYPERPARAMS,
+    weights: { ...DEFAULT_HYPERPARAMS.weights }
+  }));
 
-  // Load sections and past comparisons on mount
+  // Load sections, settings, and past comparisons on mount
   useEffect(() => {
     Promise.all([
       axios.get(`${API}/api/sections`),
-      axios.get(`${API}/api/generate/comparisons`)
-    ]).then(([secRes, compRes]) => {
+      axios.get(`${API}/api/generate/comparisons`),
+      axios.get(`${API}/api/settings`)
+    ]).then(([secRes, compRes, setRes]) => {
       setSections(secRes.data.data || []);
+      const s = setRes.data.data;
+      if (s) {
+        if (Array.isArray(s.periods)) setPeriods(s.periods);
+        setHyperparams(prev => ({
+          ...prev,
+          maxConsecutivePeriods: typeof s.constraintConfig?.maxConsecutivePeriods === 'number'
+            ? s.constraintConfig.maxConsecutivePeriods : prev.maxConsecutivePeriods,
+          maxConsecutiveStudentPeriods: typeof s.constraintConfig?.maxConsecutiveStudentPeriods === 'number'
+            ? s.constraintConfig.maxConsecutiveStudentPeriods : prev.maxConsecutiveStudentPeriods,
+          preferredTimeWindow: s.constraintConfig?.preferredTimeWindow || prev.preferredTimeWindow,
+          preferredPeriodIndices: Array.isArray(s.constraintConfig?.preferredPeriodIndices)
+            ? s.constraintConfig.preferredPeriodIndices : prev.preferredPeriodIndices,
+          avoidSameSubjectSameDay: typeof s.constraintConfig?.avoidSameSubjectSameDay === 'boolean'
+            ? s.constraintConfig.avoidSameSubjectSameDay : prev.avoidSameSubjectSameDay,
+          weights: {
+            ...prev.weights,
+            ...(s.constraintConfig?.weights || {})
+          },
+          timeLimitMs: s.engineDefaults?.backtrackingTimeLimitMs || prev.timeLimitMs,
+          nodeLimit: s.engineDefaults?.backtrackingNodeLimit || prev.nodeLimit
+        }));
+      }
       const comps = compRes.data.data || [];
       setPastComparisons(comps);
       if (comps.length > 0) {
@@ -82,7 +113,20 @@ export default function AlgorithmComparison() {
     setLoading(true);
     setError(null);
     try {
-      const payload = {};
+      const payload = {
+        constraintConfig: {
+          maxConsecutivePeriods: hyperparams.maxConsecutivePeriods,
+          maxConsecutiveStudentPeriods: hyperparams.maxConsecutiveStudentPeriods,
+          preferredTimeWindow: hyperparams.preferredTimeWindow,
+          preferredPeriodIndices: hyperparams.preferredPeriodIndices,
+          avoidSameSubjectSameDay: hyperparams.avoidSameSubjectSameDay,
+          weights: hyperparams.weights
+        },
+        params: {
+          timeLimitMs: hyperparams.timeLimitMs,
+          nodeLimit: hyperparams.nodeLimit
+        }
+      };
       if (targetScope !== 'ALL') {
         payload.sectionIds = [targetScope];
       }
@@ -203,6 +247,16 @@ export default function AlgorithmComparison() {
             ))}
           </select>
 
+          {/* Hyperparameter Toggle */}
+          <button
+            type="button"
+            onClick={() => setShowTuning(v => !v)}
+            className="flex items-center space-x-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-lg text-xs font-semibold transition cursor-pointer"
+          >
+            <Sliders className="w-3.5 h-3.5 text-sky-600" />
+            <span>Hyperparameters</span>
+          </button>
+
           {/* Run button */}
           <button
             onClick={handleRunComparison}
@@ -223,6 +277,16 @@ export default function AlgorithmComparison() {
           </button>
         </div>
       </div>
+
+      {showTuning && (
+        <HyperparameterPanel
+          compact
+          config={hyperparams}
+          onChange={setHyperparams}
+          periods={periods}
+          onResetDefaults={() => setHyperparams({ ...DEFAULT_HYPERPARAMS, weights: { ...DEFAULT_HYPERPARAMS.weights } })}
+        />
+      )}
 
       {error && (
         <div className="p-4 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs flex items-center justify-between">

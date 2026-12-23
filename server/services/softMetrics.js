@@ -11,7 +11,7 @@ function standardDeviation(array) {
   return Math.sqrt(variance);
 }
 
-function computeSoftMetrics(assignments, { sections = [], teachers = [], subjects = [], periods = [], dayTimings = [], workingDays = [], maxConsecutivePeriods = 3, numDays = 5 } = {}) {
+function computeSoftMetrics(assignments, { sections = [], teachers = [], subjects = [], periods = [], dayTimings = [], workingDays = [], maxConsecutivePeriods = 3, maxConsecutiveStudentPeriods = 4, preferredPeriodIndices = [], numDays = 5 } = {}) {
   if (!Array.isArray(assignments) || assignments.length === 0) {
     return {
       facultyLoadStdDev: 0,
@@ -21,6 +21,9 @@ function computeSoftMetrics(assignments, { sections = [], teachers = [], subject
       roomDisciplineMismatches: 0,
       maxSectionDailyLoad: 0,
       teacherBackToBackCount: 0,
+      sectionConsecutiveOverloadCount: 0,
+      preferredSlotMatches: 0,
+      preferredSlotMisses: 0,
       peakConcurrentClasses: 0
     };
   }
@@ -169,8 +172,60 @@ function computeSoftMetrics(assignments, { sections = [], teachers = [], subject
       } else {
         streak = 1;
       }
-      if (streak >= consecLimit) teacherBackToBackCount += 1;
+      if (streak > consecLimit) teacherBackToBackCount += 1;
     }
+  }
+
+  // Count consecutive student/section overload (> maxConsecutiveStudentPeriods continuous classes without a gap/break)
+  const studentConsecLimit = Math.max(2, parseInt(maxConsecutiveStudentPeriods, 10) || 4);
+  let sectionConsecutiveOverloadCount = 0;
+  for (const [_, periodsSet] of sectionDayPeriods.entries()) {
+    const sorted = Array.from(periodsSet).sort((a, b) => a - b);
+    let streak = 0;
+    for (let i = 0; i < sorted.length; i++) {
+      if (i > 0 && sorted[i] === sorted[i - 1] + 1) {
+        streak += 1;
+      } else {
+        streak = 1;
+      }
+      if (streak > studentConsecLimit) sectionConsecutiveOverloadCount += 1;
+    }
+  }
+
+  // Track preferred slot hits/misses (teacher preferredSlots + global preferredPeriodIndices)
+  const teacherPrefMap = new Map();
+  for (const t of teachers) {
+    const s = new Set();
+    if (Array.isArray(t.preferredSlots)) {
+      for (const slot of t.preferredSlots) {
+        if (slot && typeof slot.day === 'number' && typeof slot.period === 'number') {
+          s.add(`${slot.day}:${slot.period}`);
+        }
+      }
+    }
+    teacherPrefMap.set(t._id.toString(), s);
+  }
+  const globalPrefSet = new Set(Array.isArray(preferredPeriodIndices) ? preferredPeriodIndices : []);
+  let preferredSlotMatches = 0;
+  let preferredSlotMisses = 0;
+  for (const a of assignments) {
+    const tchId = a.teacherId?.toString();
+    const day = a.day;
+    const startP = a.startPeriod !== undefined ? a.startPeriod : a.period;
+    const dur = a.durationPeriods || 1;
+    const tPref = tchId ? teacherPrefMap.get(tchId) : null;
+    const hasCriteria = (tPref && tPref.size > 0) || globalPrefSet.size > 0;
+    if (!hasCriteria || day === undefined || startP === undefined) continue;
+
+    let hit = false;
+    for (let off = 0; off < dur; off++) {
+      if ((tPref && tPref.has(`${day}:${startP + off}`)) || globalPrefSet.has(startP + off)) {
+        hit = true;
+        break;
+      }
+    }
+    if (hit) preferredSlotMatches += 1;
+    else preferredSlotMisses += 1;
   }
 
   let peakConcurrentClasses = 0;
@@ -186,6 +241,9 @@ function computeSoftMetrics(assignments, { sections = [], teachers = [], subject
     roomDisciplineMismatches,
     maxSectionDailyLoad,
     teacherBackToBackCount,
+    sectionConsecutiveOverloadCount,
+    preferredSlotMatches,
+    preferredSlotMisses,
     peakConcurrentClasses
   };
 }

@@ -71,6 +71,63 @@ const ALGO_TIE_PRIORITY = {
   greedy: 3
 };
 
+function buildEffectiveHyperparams(dbSettings, reqConstraintConfig = {}, reqParams = {}) {
+  const effectiveWeights = {
+    ...(dbSettings.constraintConfig?.weights || {}),
+    ...(reqConstraintConfig?.weights || {}),
+    ...(reqParams?.weights || {})
+  };
+  const effectiveMaxConsec = typeof reqConstraintConfig?.maxConsecutivePeriods === 'number'
+    ? reqConstraintConfig.maxConsecutivePeriods
+    : (typeof reqParams?.maxConsecutivePeriods === 'number'
+      ? reqParams.maxConsecutivePeriods
+      : (dbSettings.constraintConfig?.maxConsecutivePeriods || 3));
+  const effectiveMaxStudentConsec = typeof reqConstraintConfig?.maxConsecutiveStudentPeriods === 'number'
+    ? reqConstraintConfig.maxConsecutiveStudentPeriods
+    : (typeof reqParams?.maxConsecutiveStudentPeriods === 'number'
+      ? reqParams.maxConsecutiveStudentPeriods
+      : (dbSettings.constraintConfig?.maxConsecutiveStudentPeriods || 4));
+  const effectivePrefWindow = ['any', 'morning', 'midday', 'afternoon'].includes(reqConstraintConfig?.preferredTimeWindow)
+    ? reqConstraintConfig.preferredTimeWindow
+    : (['any', 'morning', 'midday', 'afternoon'].includes(reqParams?.preferredTimeWindow)
+      ? reqParams.preferredTimeWindow
+      : (dbSettings.constraintConfig?.preferredTimeWindow || 'any'));
+  const effectivePrefPeriods = Array.isArray(reqConstraintConfig?.preferredPeriodIndices)
+    ? reqConstraintConfig.preferredPeriodIndices
+    : (Array.isArray(reqParams?.preferredPeriodIndices)
+      ? reqParams.preferredPeriodIndices
+      : (dbSettings.constraintConfig?.preferredPeriodIndices || []));
+  const effectiveAvoidSameSubj = typeof reqConstraintConfig?.avoidSameSubjectSameDay === 'boolean'
+    ? reqConstraintConfig.avoidSameSubjectSameDay
+    : (typeof reqParams?.avoidSameSubjectSameDay === 'boolean'
+      ? reqParams.avoidSameSubjectSameDay
+      : (dbSettings.constraintConfig?.avoidSameSubjectSameDay !== false));
+
+  const effectiveConstraintConfig = {
+    weights: effectiveWeights,
+    maxConsecutivePeriods: effectiveMaxConsec,
+    maxConsecutiveStudentPeriods: effectiveMaxStudentConsec,
+    preferredTimeWindow: effectivePrefWindow,
+    preferredPeriodIndices: effectivePrefPeriods,
+    avoidSameSubjectSameDay: effectiveAvoidSameSubj
+  };
+
+  const settings = {
+    ...dbSettings,
+    constraintConfig: effectiveConstraintConfig
+  };
+
+  const customTimeLimit = parseInt(reqParams?.timeLimitMs, 10) || dbSettings.engineDefaults?.backtrackingTimeLimitMs || 10000;
+  const customNodeLimit = parseInt(reqParams?.nodeLimit, 10) || dbSettings.engineDefaults?.backtrackingNodeLimit || 500000;
+
+  return {
+    settings,
+    effectiveConstraintConfig,
+    customTimeLimit,
+    customNodeLimit
+  };
+}
+
 function scoreCandidate(cand, weights = {}) {
   // Higher is better for first tuple elements, lower congestion penalty for tie-breakers
   const isValid = cand.validationStatus !== 'INVALID' && cand.hardViolationsCount === 0 ? 1 : 0;
@@ -80,6 +137,7 @@ function scoreCandidate(cand, weights = {}) {
   const wGaps = typeof weights?.gaps === 'number' ? weights.gaps : 1;
   const wWorkload = typeof weights?.workloadBalance === 'number' ? weights.workloadBalance : 1;
   const wConsec = typeof weights?.consecutiveTeaching === 'number' ? weights.consecutiveTeaching : 1;
+  const wPref = typeof weights?.preferredSlots === 'number' ? weights.preferredSlots : 1;
   const wDist = typeof weights?.distribution === 'number' ? weights.distribution : 1;
   const wEarlyLate = typeof weights?.earlyLate === 'number' ? weights.earlyLate : 1;
 
@@ -87,7 +145,9 @@ function scoreCandidate(cand, weights = {}) {
     ((cand.softMetrics?.dailyDistributionStdDev || 0) * 15 * wDist) +
     ((cand.softMetrics?.maxSectionDailyLoad || 0) * 4 * wDist) +
     ((cand.softMetrics?.facultyLoadStdDev || 0) * 8 * wWorkload) +
-    ((cand.softMetrics?.teacherBackToBackCount || 0) * 3 * wConsec) +
+    ((cand.softMetrics?.teacherBackToBackCount || 0) * 5 * wConsec) +
+    ((cand.softMetrics?.sectionConsecutiveOverloadCount || 0) * 4 * wConsec) +
+    ((cand.softMetrics?.preferredSlotMisses || 0) * 2.5 * wPref) +
     ((cand.softMetrics?.sameSubjectSameDayCount || 0) * 12) +
     ((cand.softMetrics?.studentIdleGapCount || 0) * 1.5 * wGaps) +
     ((cand.softMetrics?.peakConcurrentClasses || 0) * 0.25 * wEarlyLate);
@@ -129,22 +189,11 @@ router.post('/auto', async (req, res) => {
     const { sectionIds: rawIds, title, strategy, constraintConfig: reqConstraintConfig, params: reqParams } = req.body || {};
     const { settings: dbSettings, sections, teachers, rooms, subjects, sectionIds } = await prepareData(rawIds, req.ownerId);
 
-    // Allow users to tune optimization weights & consecutive limits inline for this run
-    const effectiveWeights = {
-      ...(dbSettings.constraintConfig?.weights || {}),
-      ...(reqConstraintConfig?.weights || {})
-    };
-    const effectiveMaxConsec = typeof reqConstraintConfig?.maxConsecutivePeriods === 'number'
-      ? reqConstraintConfig.maxConsecutivePeriods
-      : (dbSettings.constraintConfig?.maxConsecutivePeriods || 3);
-
-    const settings = {
-      ...dbSettings,
-      constraintConfig: {
-        weights: effectiveWeights,
-        maxConsecutivePeriods: effectiveMaxConsec
-      }
-    };
+    const { settings, effectiveConstraintConfig, customTimeLimit, customNodeLimit } = buildEffectiveHyperparams(
+      dbSettings,
+      reqConstraintConfig,
+      reqParams
+    );
 
     const requestedStrategy = ['graph-coloring', 'combined', 'backtracking', 'greedy'].includes(strategy)
       ? strategy
@@ -164,8 +213,6 @@ router.post('/auto', async (req, res) => {
         if (!verifyBinaryExists(binaryName)) return;
 
         const remainingBudgetMs = Math.max(800, 6000 - (Date.now() - routeStartMs));
-        const customTimeLimit = parseInt(reqParams?.timeLimitMs, 10) || dbSettings.engineDefaults?.backtrackingTimeLimitMs || 2000;
-        const customNodeLimit = parseInt(reqParams?.nodeLimit, 10) || dbSettings.engineDefaults?.backtrackingNodeLimit || 100000;
         const engineInput = {
           mode: 'schedule',
           algorithm: algo,
@@ -173,12 +220,10 @@ router.post('/auto', async (req, res) => {
             ? {
                 timeLimitMs: Math.min(customTimeLimit, remainingBudgetMs),
                 nodeLimit: Math.min(customNodeLimit, 250000),
-                maxConsecutivePeriods: effectiveMaxConsec,
-                weights: effectiveWeights
+                ...effectiveConstraintConfig
               }
             : {
-                maxConsecutivePeriods: effectiveMaxConsec,
-                weights: effectiveWeights
+                ...effectiveConstraintConfig
               },
           settings,
           sections,
@@ -203,7 +248,9 @@ router.post('/auto', async (req, res) => {
           periods: settings.periods,
           dayTimings: settings.dayTimings,
           workingDays: settings.workingDays,
-          maxConsecutivePeriods: settings.constraintConfig?.maxConsecutivePeriods || 3,
+          maxConsecutivePeriods: effectiveConstraintConfig.maxConsecutivePeriods,
+          maxConsecutiveStudentPeriods: effectiveConstraintConfig.maxConsecutiveStudentPeriods,
+          preferredPeriodIndices: effectiveConstraintConfig.preferredPeriodIndices,
           numDays: settings.workingDays ? settings.workingDays.length : 5
         });
 
@@ -357,8 +404,13 @@ router.get('/comparisons', requireAdmin, async (req, res) => {
  */
 router.post('/compare', requireAdmin, async (req, res) => {
   try {
-    const { sectionIds: rawIds, params } = req.body || {};
-    const { settings, sections, teachers, rooms, subjects, sectionIds } = await prepareData(rawIds, req.ownerId);
+    const { sectionIds: rawIds, params, constraintConfig: reqConstraintConfig } = req.body || {};
+    const { settings: dbSettings, sections, teachers, rooms, subjects, sectionIds } = await prepareData(rawIds, req.ownerId);
+    const { settings, effectiveConstraintConfig, customTimeLimit, customNodeLimit } = buildEffectiveHyperparams(
+      dbSettings,
+      reqConstraintConfig,
+      params
+    );
 
     const algorithms = ['greedy', 'backtracking', 'graph-coloring', 'combined'];
     const comparisonResults = [];
@@ -374,10 +426,17 @@ router.post('/compare', requireAdmin, async (req, res) => {
         throw new Error(`${binaryName} binary not found. Run npm run build:engine`);
       }
 
+      const effectiveAlgoParams = {
+        ...(params || {}),
+        timeLimitMs: customTimeLimit,
+        nodeLimit: customNodeLimit,
+        ...effectiveConstraintConfig
+      };
+
       const engineInput = {
         mode: 'schedule',
         algorithm: algo,
-        params: params || {},
+        params: effectiveAlgoParams,
         settings,
         sections,
         teachers,
@@ -407,13 +466,16 @@ router.post('/compare', requireAdmin, async (req, res) => {
         periods: settings.periods,
         dayTimings: settings.dayTimings,
         workingDays: settings.workingDays,
+        maxConsecutivePeriods: effectiveConstraintConfig.maxConsecutivePeriods,
+        maxConsecutiveStudentPeriods: effectiveConstraintConfig.maxConsecutiveStudentPeriods,
+        preferredPeriodIndices: effectiveConstraintConfig.preferredPeriodIndices,
         numDays: settings.workingDays ? settings.workingDays.length : 5
       });
 
       const algoRun = await AlgorithmRun.create({
         ownerId: req.ownerId,
         algorithm: algo,
-        parameters: params || {},
+        parameters: effectiveAlgoParams,
         inputHash,
         engineStatus: scheduleResult.searchStatus || 'UNKNOWN',
         metrics: scheduleResult.metrics,
@@ -519,9 +581,14 @@ router.post('/compare', requireAdmin, async (req, res) => {
 router.post('/:algorithm', requireAdmin, async (req, res) => {
   try {
     const { algorithm } = req.params;
-    const { sectionIds: rawIds, params } = req.body || {};
+    const { sectionIds: rawIds, params, constraintConfig: reqConstraintConfig } = req.body || {};
 
-    const { settings, sections, teachers, rooms, subjects } = await prepareData(rawIds, req.ownerId);
+    const { settings: dbSettings, sections, teachers, rooms, subjects } = await prepareData(rawIds, req.ownerId);
+    const { settings, effectiveConstraintConfig, customTimeLimit, customNodeLimit } = buildEffectiveHyperparams(
+      dbSettings,
+      reqConstraintConfig,
+      params
+    );
 
     const binaryName = algorithm === 'backtracking' ? 'backtracking'
                      : algorithm === 'graph-coloring' ? 'graph-coloring'
@@ -532,10 +599,17 @@ router.post('/:algorithm', requireAdmin, async (req, res) => {
       throw new Error(`${binaryName} binary not found. Run: npm run build:engine`);
     }
 
+    const effectiveParams = {
+      ...(params || {}),
+      timeLimitMs: customTimeLimit,
+      nodeLimit: customNodeLimit,
+      ...effectiveConstraintConfig
+    };
+
     const engineInput = {
       mode: 'schedule',
       algorithm,
-      params: params || {},
+      params: effectiveParams,
       settings,
       sections,
       teachers,
@@ -562,13 +636,19 @@ router.post('/:algorithm', requireAdmin, async (req, res) => {
       sections,
       teachers,
       subjects,
+      periods: settings.periods,
+      dayTimings: settings.dayTimings,
+      workingDays: settings.workingDays,
+      maxConsecutivePeriods: effectiveConstraintConfig.maxConsecutivePeriods,
+      maxConsecutiveStudentPeriods: effectiveConstraintConfig.maxConsecutiveStudentPeriods,
+      preferredPeriodIndices: effectiveConstraintConfig.preferredPeriodIndices,
       numDays: settings.workingDays ? settings.workingDays.length : 5
     });
 
     const algoRun = await AlgorithmRun.create({
       ownerId: req.ownerId,
       algorithm,
-      parameters: params || {},
+      parameters: effectiveParams,
       inputHash,
       engineStatus: scheduleResult.searchStatus || 'UNKNOWN',
       metrics: scheduleResult.metrics,

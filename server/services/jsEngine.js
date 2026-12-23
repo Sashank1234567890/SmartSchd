@@ -120,6 +120,21 @@ function runJsScheduler(input, algorithm = 'combined') {
   const teacherAvail = buildGrid(teachers, 'availability', true);
   const roomAvail    = buildGrid(rooms, 'availability', true);
 
+  const teacherPreferredMap = new Map();
+  for (const t of teachers) {
+    const tId = String(t._id || t.id || t.teacherCode);
+    const prefSet = new Set();
+    if (Array.isArray(t.preferredSlots)) {
+      for (const slot of t.preferredSlots) {
+        if (slot && typeof slot.day === 'number' && typeof slot.period === 'number') {
+          prefSet.add(`${slot.day}:${slot.period}`);
+        }
+      }
+    }
+    teacherPreferredMap.set(tId, prefSet);
+    if (t.teacherCode) teacherPreferredMap.set(t.teacherCode, prefSet);
+  }
+
   const teacherBusy  = new Map();
   for (const t of teachers) {
     const tId = String(t._id || t.id || t.teacherCode);
@@ -400,35 +415,97 @@ function runJsScheduler(input, algorithm = 'combined') {
     };
 
     const maxConsec = Math.max(2, parseInt(input.params?.maxConsecutivePeriods ?? settings.constraintConfig?.maxConsecutivePeriods ?? 3, 10) || 3);
+    const maxStudentConsec = Math.max(2, parseInt(input.params?.maxConsecutiveStudentPeriods ?? settings.constraintConfig?.maxConsecutiveStudentPeriods ?? 4, 10) || 4);
+    const prefWindow = String(input.params?.preferredTimeWindow ?? settings.constraintConfig?.preferredTimeWindow ?? 'any');
+    const rawPrefPeriods = input.params?.preferredPeriodIndices ?? settings.constraintConfig?.preferredPeriodIndices ?? [];
+    const prefPeriodSet = new Set(Array.isArray(rawPrefPeriods) ? rawPrefPeriods.map(n => parseInt(n, 10)).filter(Number.isFinite) : []);
+    const strictSameSubj = (input.params?.avoidSameSubjectSameDay ?? settings.constraintConfig?.avoidSameSubjectSameDay) !== false;
+
     const weights = input.params?.weights || settings.constraintConfig?.weights || {};
     const wGaps = typeof weights.gaps === 'number' ? weights.gaps : 1;
     const wWorkload = typeof weights.workloadBalance === 'number' ? weights.workloadBalance : 1;
     const wConsec = typeof weights.consecutiveTeaching === 'number' ? weights.consecutiveTeaching : 1;
+    const wPref = typeof weights.preferredSlots === 'number' ? weights.preferredSlots : 1;
     const wDist = typeof weights.distribution === 'number' ? weights.distribution : 1;
     const wEarlyLate = typeof weights.earlyLate === 'number' ? weights.earlyLate : 1;
 
-    const teacherConsecRunIfPlaced = (d, p, dur) => {
-      if (!tBusyGrid || !tBusyGrid[d]) return dur;
+    const countConsecRun = (grid, d, p, dur) => {
+      if (!grid || !grid[d]) return dur;
       let left = 0;
       for (let prevP = p - 1; prevP >= 0; prevP--) {
         if (isBreakGrid[d]?.[prevP]) break;
-        if (tBusyGrid[d][prevP]) left++;
+        if (grid[d][prevP]) left++;
         else break;
       }
       let right = 0;
       for (let nextP = p + dur; nextP < P; nextP++) {
         if (isBreakGrid[d]?.[nextP]) break;
-        if (tBusyGrid[d][nextP]) right++;
+        if (grid[d][nextP]) right++;
         else break;
       }
       return left + dur + right;
     };
 
+    const scorePreferredSlotAdjustment = (d, p, dur, maxP) => {
+      let adj = 0;
+      const prefWeightScale = Math.max(0.25, wPref);
+      const tPrefSet = teacherPreferredMap.get(sess.teacherId);
+
+      // 1. Honor per-teacher preferredSlots ({ day, period })
+      if (tPrefSet && tPrefSet.size > 0) {
+        let matched = 0;
+        for (let off = 0; off < dur; off++) {
+          if (tPrefSet.has(`${d}:${p + off}`)) matched++;
+        }
+        if (matched > 0) {
+          adj -= matched * (10 + prefWeightScale * 14);
+        } else if (wPref > 0) {
+          adj += 4 * prefWeightScale;
+        }
+      }
+
+      // 2. Honor global preferred period indices (e.g. P1, P2, P3 pills)
+      if (prefPeriodSet.size > 0) {
+        let matchedGlobal = 0;
+        for (let off = 0; off < dur; off++) {
+          if (prefPeriodSet.has(p + off)) matchedGlobal++;
+        }
+        if (matchedGlobal > 0) {
+          adj -= matchedGlobal * (8 + prefWeightScale * 10);
+        } else if (wPref > 0) {
+          adj += 5 * prefWeightScale;
+        }
+      }
+
+      // 3. Honor global preferred time window ('morning' | 'midday' | 'afternoon')
+      if (prefWindow !== 'any' && maxP > 1) {
+        const mid = maxP / 2;
+        if (prefWindow === 'morning') {
+          if (p < mid) adj -= (5 + prefWeightScale * 7);
+          else adj += (p - mid + 1) * (2.5 + prefWeightScale * 3.5);
+        } else if (prefWindow === 'afternoon') {
+          if (p >= mid) adj -= (5 + prefWeightScale * 7);
+          else adj += (mid - p) * (2.5 + prefWeightScale * 3.5);
+        } else if (prefWindow === 'midday') {
+          const isMid = p >= 1 && p <= maxP - 2;
+          adj += isMid ? -(4 + prefWeightScale * 6) : (3.5 + prefWeightScale * 4.5);
+        }
+      }
+
+      return adj;
+    };
+
     const scoreSlotCost = (d, p, dur, dayHasClass, maxP, preferRestFirst) => {
       let cost = 0;
-      const runLen = teacherConsecRunIfPlaced(d, p, dur);
-      if (runLen > maxConsec) {
-        cost += (runLen - maxConsec) * (50 + wConsec * 25);
+      // Teacher consecutive class streak
+      const tRunLen = countConsecRun(tBusyGrid, d, p, dur);
+      if (tRunLen > maxConsec) {
+        cost += (tRunLen - maxConsec) * (50 + wConsec * 25);
+      }
+      // Student/section consecutive class streak
+      const sRunLen = countConsecRun(sBusyGrid, d, p, dur);
+      if (sRunLen > maxStudentConsec) {
+        cost += (sRunLen - maxStudentConsec) * (35 + wConsec * 20);
       }
       const b2b = teacherIsBackToBack(d, p, dur);
       cost += b2b * (preferRestFirst ? 8 : 3) * Math.max(0.5, wConsec);
@@ -436,7 +513,9 @@ function runJsScheduler(input, algorithm = 'combined') {
         cost += 10 * Math.max(0.5, wGaps);
       }
       cost += (slotCongestion[d]?.[p] || 0) * (preferRestFirst ? 0.4 : 1.0);
-      // Avoid extreme late slots slightly if earlyLate weight is tuned high
+      // Preferred slots (teacher-level + global preferred window/indices)
+      cost += scorePreferredSlotAdjustment(d, p, dur, maxP);
+      // Avoid extreme edge slots slightly if earlyLate weight is tuned high
       if (maxP > 2) {
         const edgeDist = p >= maxP - 1 ? 2 : p === 0 ? 1 : 0;
         cost += edgeDist * 0.6 * wEarlyLate;
@@ -445,12 +524,18 @@ function runJsScheduler(input, algorithm = 'combined') {
     };
 
     if (algoLower === 'greedy') {
-      // Greedy: Pure chronological order Mon -> Fri, morning periods first
+      // Greedy: Chronological Mon -> Fri, morning periods first (respects explicit preferred slot overrides if configured)
       dayOrder = Array.from({ length: D }, (_, i) => i);
-      getPeriodOrder = (maxP) => {
+      const hasExplicitSlotPref = prefWindow !== 'any' || prefPeriodSet.size > 0;
+      getPeriodOrder = (maxP, d) => {
         const arr = [];
         for (let p = 0; p <= maxP - sess.duration; ++p) arr.push(p);
-        return arr;
+        if (!hasExplicitSlotPref) return arr;
+        return arr.sort((pA, pB) => {
+          const diff = scorePreferredSlotAdjustment(d, pA, sess.duration, maxP) -
+                       scorePreferredSlotAdjustment(d, pB, sess.duration, maxP);
+          return Math.abs(diff) > 0.01 ? diff : pA - pB;
+        });
       };
     } else if (algoLower === 'graph-coloring') {
       // DSATUR: Least congested days first (section + teacher balance), tuned low-congestion slots
@@ -509,10 +594,10 @@ function runJsScheduler(input, algorithm = 'combined') {
     }
 
     let placed = false;
-    // Pass 0: Strict day uniqueness & load balance
+    // Pass 0: Strict day uniqueness & load balance (when avoidSameSubjectSameDay is enabled)
     // Pass 1: Relaxed day uniqueness fallback
     for (let pass = 0; pass < 2 && !placed; ++pass) {
-      const strictDayCheck = (pass === 0);
+      const strictDayCheck = (pass === 0 && strictSameSubj);
 
       for (const d of dayOrder) {
         if (placed) break;

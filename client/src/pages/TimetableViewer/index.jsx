@@ -14,6 +14,7 @@ import { API } from '../../config/api';
 import { useAuth } from '../../context/AuthContext';
 import { simulateMoveConflicts, buildSwappedAssignments } from '../../utils/conflictChecker';
 import ConflictInspectorBanner from '../../components/ConflictInspectorBanner';
+import HyperparameterPanel, { DEFAULT_HYPERPARAMS } from '../../components/HyperparameterPanel';
 import { TimetableDetailSkeleton, TimetableGeneratingSkeleton } from '../../components/Skeletons';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -51,19 +52,10 @@ export default function TimetableViewer() {
   const [showTuning, setShowTuning] = useState(false);
   const [savingTuning, setSavingTuning] = useState(false);
   const [tuningSavedMsg, setTuningSavedMsg] = useState(null);
-  const [maxConsecPeriods, setMaxConsecPeriods] = useState(3);
-  const [tuningWeights, setTuningWeights] = useState({
-    gaps: 1,
-    workloadBalance: 1,
-    consecutiveTeaching: 1,
-    preferredSlots: 1,
-    distribution: 1,
-    earlyLate: 1
-  });
-  const [engineParams, setEngineParams] = useState({
-    timeLimitMs: 10000,
-    nodeLimit: 500000
-  });
+  const [hyperparams, setHyperparams] = useState(() => ({
+    ...DEFAULT_HYPERPARAMS,
+    weights: { ...DEFAULT_HYPERPARAMS.weights }
+  }));
 
   // Filter views for display
   const [viewMode, setViewMode] = useState('section'); // 'section' | 'teacher' | 'room'
@@ -107,18 +99,24 @@ export default function TimetableViewer() {
         breakType: p.breakType
       })));
     }
-    if (s.constraintConfig?.weights) {
-      setTuningWeights(prev => ({ ...prev, ...s.constraintConfig.weights }));
-    }
-    if (typeof s.constraintConfig?.maxConsecutivePeriods === 'number') {
-      setMaxConsecPeriods(s.constraintConfig.maxConsecutivePeriods);
-    }
-    if (s.engineDefaults) {
-      setEngineParams({
-        timeLimitMs: s.engineDefaults.backtrackingTimeLimitMs || 10000,
-        nodeLimit: s.engineDefaults.backtrackingNodeLimit || 500000
-      });
-    }
+    setHyperparams(prev => ({
+      ...prev,
+      maxConsecutivePeriods: typeof s.constraintConfig?.maxConsecutivePeriods === 'number'
+        ? s.constraintConfig.maxConsecutivePeriods : prev.maxConsecutivePeriods,
+      maxConsecutiveStudentPeriods: typeof s.constraintConfig?.maxConsecutiveStudentPeriods === 'number'
+        ? s.constraintConfig.maxConsecutiveStudentPeriods : prev.maxConsecutiveStudentPeriods,
+      preferredTimeWindow: s.constraintConfig?.preferredTimeWindow || prev.preferredTimeWindow,
+      preferredPeriodIndices: Array.isArray(s.constraintConfig?.preferredPeriodIndices)
+        ? s.constraintConfig.preferredPeriodIndices : prev.preferredPeriodIndices,
+      avoidSameSubjectSameDay: typeof s.constraintConfig?.avoidSameSubjectSameDay === 'boolean'
+        ? s.constraintConfig.avoidSameSubjectSameDay : prev.avoidSameSubjectSameDay,
+      weights: {
+        ...prev.weights,
+        ...(s.constraintConfig?.weights || {})
+      },
+      timeLimitMs: s.engineDefaults?.backtrackingTimeLimitMs || prev.timeLimitMs,
+      nodeLimit: s.engineDefaults?.backtrackingNodeLimit || prev.nodeLimit
+    }));
   };
 
   const applyEntitySelections = (secs, teas, rms) => {
@@ -243,6 +241,41 @@ export default function TimetableViewer() {
     }
   };
 
+  const buildTuningPayload = () => ({
+    constraintConfig: {
+      maxConsecutivePeriods: hyperparams.maxConsecutivePeriods,
+      maxConsecutiveStudentPeriods: hyperparams.maxConsecutiveStudentPeriods,
+      preferredTimeWindow: hyperparams.preferredTimeWindow,
+      preferredPeriodIndices: hyperparams.preferredPeriodIndices,
+      avoidSameSubjectSameDay: hyperparams.avoidSameSubjectSameDay,
+      weights: hyperparams.weights
+    },
+    params: {
+      timeLimitMs: hyperparams.timeLimitMs,
+      nodeLimit: hyperparams.nodeLimit
+    }
+  });
+
+  const handleSaveHyperparamDefaults = async () => {
+    setSavingTuning(true);
+    try {
+      const payload = buildTuningPayload();
+      await axios.put(`${API}/api/settings`, {
+        constraintConfig: payload.constraintConfig,
+        engineDefaults: {
+          backtrackingTimeLimitMs: hyperparams.timeLimitMs,
+          backtrackingNodeLimit: hyperparams.nodeLimit
+        }
+      });
+      setTuningSavedMsg('Saved!');
+      setTimeout(() => setTuningSavedMsg(null), 2500);
+    } catch {
+      // Ignore save error silently inside inline drawer
+    } finally {
+      setSavingTuning(false);
+    }
+  };
+
   // Admin Generate (specific algorithm)
   const handleAdminGenerate = async () => {
     setLoading(true);
@@ -252,10 +285,12 @@ export default function TimetableViewer() {
     setActiveSnapshot(null);
     try {
       const sectionIds = targetScope === 'ALL' ? [] : [targetScope];
+      const tuning = buildTuningPayload();
       const res = await axios.post(`${API}/api/generate/${algorithm}`, {
         sectionIds,
-        params: { timeLimitMs: 25000 }
-      });
+        constraintConfig: tuning.constraintConfig,
+        params: tuning.params
+      }, { timeout: 60000 });
       setSchedule(res.data.data);
       setOriginalAssignments(JSON.parse(JSON.stringify(res.data.data.schedule?.assignments || [])));
 
@@ -279,15 +314,13 @@ export default function TimetableViewer() {
     setSwapAlert(null);
     try {
       const sectionIds = targetScope === 'ALL' ? [] : [targetScope];
+      const tuning = buildTuningPayload();
       const res = await axios.post(`${API}/api/generate/auto`, {
         sectionIds,
         strategy: userStrategy,
         title: customTitle.trim() || undefined,
-        constraintConfig: {
-          weights: tuningWeights,
-          maxConsecutivePeriods: maxConsecPeriods
-        },
-        params: engineParams
+        constraintConfig: tuning.constraintConfig,
+        params: tuning.params
       });
       const tt = res.data.data;
       setActiveUserTimetable({
@@ -1114,7 +1147,9 @@ export default function TimetableViewer() {
                     className="inline-flex items-center space-x-1.5 text-xs font-bold text-slate-700 hover:text-sky-700 bg-slate-100 hover:bg-slate-200/70 px-3 py-1.5 rounded-lg border border-slate-200 transition cursor-pointer"
                   >
                     <Sliders className="w-3.5 h-3.5 text-sky-600" />
-                    <span>Parameter Tuning (Consecutive: {maxConsecPeriods}, Weights & Limits)</span>
+                    <span>
+                      Hyperparameters (Max Consec: {hyperparams.maxConsecutivePeriods}T/{hyperparams.maxConsecutiveStudentPeriods}S &bull; Slot Pref: {hyperparams.preferredTimeWindow})
+                    </span>
                     {showTuning ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                   </button>
                   <span className="text-[11px] text-slate-400">
@@ -1125,101 +1160,17 @@ export default function TimetableViewer() {
                 </div>
 
                 {showTuning && (
-                  <div className="mt-3 p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200">
-                      <div className="flex items-center space-x-2.5">
-                        <span className="text-xs font-bold text-slate-800">Max Consecutive Teacher Classes:</span>
-                        <input
-                          type="number"
-                          min="2"
-                          max="6"
-                          value={maxConsecPeriods}
-                          onChange={(e) => setMaxConsecPeriods(parseInt(e.target.value, 10) || 3)}
-                          className="w-16 px-2 py-1 text-xs font-bold border border-slate-300 rounded-lg bg-white text-center"
-                        />
-                        <span className="text-[11px] text-slate-500">(Avoids back-to-back fatigue above this limit)</span>
-                      </div>
-
-                      <div className="flex items-center space-x-2">
-                        {tuningSavedMsg && (
-                          <span className="text-[11px] font-semibold text-emerald-700">{tuningSavedMsg}</span>
-                        )}
-                        <button
-                          type="button"
-                          disabled={savingTuning}
-                          onClick={async () => {
-                            setSavingTuning(true);
-                            try {
-                              await axios.put(`${API}/api/settings`, {
-                                constraintConfig: {
-                                  weights: tuningWeights,
-                                  maxConsecutivePeriods: maxConsecPeriods
-                                },
-                                engineDefaults: {
-                                  backtrackingTimeLimitMs: engineParams.timeLimitMs,
-                                  backtrackingNodeLimit: engineParams.nodeLimit
-                                }
-                              });
-                              setTuningSavedMsg('Saved!');
-                              setTimeout(() => setTuningSavedMsg(null), 2500);
-                            } catch {} finally {
-                              setSavingTuning(false);
-                            }
-                          }}
-                          className="inline-flex items-center space-x-1 px-2.5 py-1.5 text-[11px] font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg cursor-pointer"
-                        >
-                          <Save className="w-3 h-3" />
-                          <span>{savingTuning ? 'Saving...' : 'Save Defaults'}</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                      {Object.entries(tuningWeights).map(([key, val]) => (
-                        <div key={key} className="p-2.5 bg-white rounded-lg border border-slate-200 space-y-1.5">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[11px] font-bold text-slate-700 capitalize">{key.replace(/([A-Z])/g, ' $1')}</span>
-                            <span className="text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded bg-slate-100">{val}</span>
-                          </div>
-                          <input
-                            type="range"
-                            min="0"
-                            max="10"
-                            step="1"
-                            value={val}
-                            onChange={(e) => setTuningWeights(prev => ({ ...prev, [key]: parseInt(e.target.value, 10) }))}
-                            className="w-full accent-sky-600"
-                          />
-                        </div>
-                      ))}
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Backtracking Time Limit (ms)</label>
-                        <input
-                          type="number"
-                          min="500"
-                          max="30000"
-                          step="500"
-                          value={engineParams.timeLimitMs}
-                          onChange={(e) => setEngineParams(p => ({ ...p, timeLimitMs: parseInt(e.target.value, 10) || 2000 }))}
-                          className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white font-mono"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Backtracking Node Limit</label>
-                        <input
-                          type="number"
-                          min="1000"
-                          max="5000000"
-                          step="10000"
-                          value={engineParams.nodeLimit}
-                          onChange={(e) => setEngineParams(p => ({ ...p, nodeLimit: parseInt(e.target.value, 10) || 100000 }))}
-                          className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white font-mono"
-                        />
-                      </div>
-                    </div>
+                  <div className="mt-3">
+                    <HyperparameterPanel
+                      compact
+                      config={hyperparams}
+                      onChange={setHyperparams}
+                      periods={periodLabels}
+                      onSaveDefaults={handleSaveHyperparamDefaults}
+                      saving={savingTuning}
+                      savedMsg={tuningSavedMsg}
+                      onResetDefaults={() => setHyperparams({ ...DEFAULT_HYPERPARAMS, weights: { ...DEFAULT_HYPERPARAMS.weights } })}
+                    />
                   </div>
                 )}
               </div>
@@ -1520,6 +1471,42 @@ export default function TimetableViewer() {
                   </>
                 )}
               </button>
+            </div>
+          )}
+        </div>
+
+        {/* Studio Inline Hyperparameters Toggle (Admin + User) */}
+        <div className="pt-2 border-t border-slate-100">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setShowTuning(v => !v)}
+              className="inline-flex items-center space-x-1.5 text-xs font-bold text-slate-700 hover:text-sky-700 bg-slate-100 hover:bg-slate-200/70 px-3 py-1.5 rounded-lg border border-slate-200 transition cursor-pointer"
+            >
+              <Sliders className="w-3.5 h-3.5 text-sky-600" />
+              <span>
+                Hyperparameters (Consecutive: {hyperparams.maxConsecutivePeriods}T / {hyperparams.maxConsecutiveStudentPeriods}S &bull; Preferred Slots: {hyperparams.preferredTimeWindow}
+                {hyperparams.preferredPeriodIndices.length > 0 ? ` [${hyperparams.preferredPeriodIndices.map(i => `P${i + 1}`).join(',')}]` : ''})
+              </span>
+              {showTuning ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+            <span className="text-[11px] text-slate-400">
+              Tune consecutive limits, preferred time slots & weights before generating
+            </span>
+          </div>
+
+          {showTuning && (
+            <div className="mt-3">
+              <HyperparameterPanel
+                compact
+                config={hyperparams}
+                onChange={setHyperparams}
+                periods={periodLabels}
+                onSaveDefaults={handleSaveHyperparamDefaults}
+                saving={savingTuning}
+                savedMsg={tuningSavedMsg}
+                onResetDefaults={() => setHyperparams({ ...DEFAULT_HYPERPARAMS, weights: { ...DEFAULT_HYPERPARAMS.weights } })}
+              />
             </div>
           )}
         </div>

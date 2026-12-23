@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { SettingsSkeleton } from '../../components/Skeletons';
+import HyperparameterPanel, { DEFAULT_HYPERPARAMS } from '../../components/HyperparameterPanel';
 
 const ALL_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -251,19 +252,11 @@ export default function SettingsPage() {
   const [workingDays, setWorkingDays] = useState(['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
   const [templates, setTemplates] = useState(() => hydrateTemplatesFromData({}));
 
-  const [weights, setWeights] = useState({
-    gaps: 1,
-    workloadBalance: 1,
-    consecutiveTeaching: 1,
-    preferredSlots: 1,
-    distribution: 1,
-    earlyLate: 1
-  });
-  const [maxConsecutivePeriods, setMaxConsecutivePeriods] = useState(3);
-  const [engineDefaults, setEngineDefaults] = useState({
-    backtrackingTimeLimitMs: 10000,
-    backtrackingNodeLimit: 5000000
-  });
+  const [hyperparams, setHyperparams] = useState(() => ({
+    ...DEFAULT_HYPERPARAMS,
+    weights: { ...DEFAULT_HYPERPARAMS.weights },
+    nodeLimit: 5000000
+  }));
 
   const fetchSettings = async () => {
     setLoading(true);
@@ -274,15 +267,24 @@ export default function SettingsPage() {
       if (data) {
         setWorkingDays(data.workingDays || ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
         setTemplates(hydrateTemplatesFromData(data));
-        if (data.constraintConfig?.weights) {
-          setWeights(data.constraintConfig.weights);
-        }
-        if (data.constraintConfig?.maxConsecutivePeriods !== undefined) {
-          setMaxConsecutivePeriods(data.constraintConfig.maxConsecutivePeriods);
-        }
-        if (data.engineDefaults) {
-          setEngineDefaults(data.engineDefaults);
-        }
+        setHyperparams(prev => ({
+          ...prev,
+          maxConsecutivePeriods: typeof data.constraintConfig?.maxConsecutivePeriods === 'number'
+            ? data.constraintConfig.maxConsecutivePeriods : prev.maxConsecutivePeriods,
+          maxConsecutiveStudentPeriods: typeof data.constraintConfig?.maxConsecutiveStudentPeriods === 'number'
+            ? data.constraintConfig.maxConsecutiveStudentPeriods : prev.maxConsecutiveStudentPeriods,
+          preferredTimeWindow: data.constraintConfig?.preferredTimeWindow || prev.preferredTimeWindow,
+          preferredPeriodIndices: Array.isArray(data.constraintConfig?.preferredPeriodIndices)
+            ? data.constraintConfig.preferredPeriodIndices : prev.preferredPeriodIndices,
+          avoidSameSubjectSameDay: typeof data.constraintConfig?.avoidSameSubjectSameDay === 'boolean'
+            ? data.constraintConfig.avoidSameSubjectSameDay : prev.avoidSameSubjectSameDay,
+          weights: {
+            ...prev.weights,
+            ...(data.constraintConfig?.weights || {})
+          },
+          timeLimitMs: data.engineDefaults?.backtrackingTimeLimitMs || prev.timeLimitMs,
+          nodeLimit: data.engineDefaults?.backtrackingNodeLimit || prev.nodeLimit
+        }));
       }
     } catch (err) {
       setError(err.response?.data?.error?.message || err.message);
@@ -507,18 +509,22 @@ export default function SettingsPage() {
       dayTimings,
       dayTemplates: normalizedTemplates,
       constraintConfig: {
-        weights,
-        maxConsecutivePeriods: parseInt(maxConsecutivePeriods, 10) || 3
+        weights: hyperparams.weights,
+        maxConsecutivePeriods: parseInt(hyperparams.maxConsecutivePeriods, 10) || 3,
+        maxConsecutiveStudentPeriods: parseInt(hyperparams.maxConsecutiveStudentPeriods, 10) || 4,
+        preferredTimeWindow: hyperparams.preferredTimeWindow || 'any',
+        preferredPeriodIndices: Array.isArray(hyperparams.preferredPeriodIndices) ? hyperparams.preferredPeriodIndices : [],
+        avoidSameSubjectSameDay: hyperparams.avoidSameSubjectSameDay !== false
       },
       engineDefaults: {
-        backtrackingTimeLimitMs: parseInt(engineDefaults.backtrackingTimeLimitMs, 10) || 10000,
-        backtrackingNodeLimit: parseInt(engineDefaults.backtrackingNodeLimit, 10) || 5000000
+        backtrackingTimeLimitMs: parseInt(hyperparams.timeLimitMs, 10) || 10000,
+        backtrackingNodeLimit: parseInt(hyperparams.nodeLimit, 10) || 5000000
       }
     };
 
     try {
       await axios.put('/api/settings', payload);
-      setMessage('Schedule timings, period order, and day profiles saved!');
+      setMessage('Schedule timings, period order, and hyperparameters saved!');
       setTimeout(() => setMessage(null), 4000);
     } catch (err) {
       setError(err.response?.data?.error?.message || err.message);
@@ -531,18 +537,10 @@ export default function SettingsPage() {
     const defaultDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
     setWorkingDays(defaultDays);
     setTemplates(hydrateTemplatesFromData({ workingDays: defaultDays }));
-    setWeights({
-      gaps: 1,
-      workloadBalance: 1,
-      consecutiveTeaching: 1,
-      preferredSlots: 1,
-      distribution: 1,
-      earlyLate: 1
-    });
-    setMaxConsecutivePeriods(3);
-    setEngineDefaults({
-      backtrackingTimeLimitMs: 10000,
-      backtrackingNodeLimit: 5000000
+    setHyperparams({
+      ...DEFAULT_HYPERPARAMS,
+      weights: { ...DEFAULT_HYPERPARAMS.weights },
+      nodeLimit: 5000000
     });
   };
 
@@ -939,77 +937,28 @@ export default function SettingsPage() {
         })}
       </div>
 
-      {/* Section 3: Soft Constraint Weights (Parameter Tuning for All Users) */}
+      {/* Section 3: Soft Constraint Weights & Hyperparameters (For All Users) */}
       <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-xs space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center space-x-2">
-              <Sliders className="w-5 h-5 text-sky-600" />
-              <h3 className="text-base font-bold text-slate-900">3. Schedule Optimization Tuning</h3>
-            </div>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Tune how strongly the scheduler minimizes idle gaps, teacher workload imbalance, congestion, and consecutive classes.
-            </p>
+        <div>
+          <div className="flex items-center space-x-2">
+            <Sliders className="w-5 h-5 text-sky-600" />
+            <h3 className="text-base font-bold text-slate-900">3. Schedule Optimization & Hyperparameters</h3>
           </div>
-          <div className="flex items-center space-x-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 shrink-0">
-            <span className="text-xs font-semibold text-slate-700">Max Consecutive Teacher Slots:</span>
-            <input
-              type="number"
-              min="2"
-              max="6"
-              value={maxConsecutivePeriods}
-              onChange={(e) => setMaxConsecutivePeriods(parseInt(e.target.value, 10) || 3)}
-              className="w-14 px-2 py-1 text-xs font-bold border border-slate-300 rounded bg-white text-center"
-            />
-          </div>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Configure consecutive class limits, preferred time slots & period pills, soft-constraint weights, and solver search bounds.
+          </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pt-2">
-          {Object.entries(weights).map(([key, val]) => (
-            <div key={key} className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-700 capitalize">{key.replace(/([A-Z])/g, ' $1')}</span>
-                <span className="text-xs font-mono font-semibold bg-white px-2 py-0.5 rounded border border-slate-200">{val}</span>
-              </div>
-              <input
-                type="range"
-                min="0"
-                max="10"
-                step="1"
-                value={val}
-                onChange={(e) => setWeights({ ...weights, [key]: parseInt(e.target.value, 10) })}
-                className="w-full accent-sky-600"
-              />
-            </div>
-          ))}
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-100">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Backtracking Time Limit (ms)</label>
-            <input
-              type="number"
-              min="500"
-              max="30000"
-              step="500"
-              value={engineDefaults.backtrackingTimeLimitMs}
-              onChange={(e) => setEngineDefaults({ ...engineDefaults, backtrackingTimeLimitMs: parseInt(e.target.value, 10) || 10000 })}
-              className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white font-mono"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Backtracking Search Node Limit</label>
-            <input
-              type="number"
-              min="1000"
-              max="5000000"
-              step="10000"
-              value={engineDefaults.backtrackingNodeLimit}
-              onChange={(e) => setEngineDefaults({ ...engineDefaults, backtrackingNodeLimit: parseInt(e.target.value, 10) || 500000 })}
-              className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white font-mono"
-            />
-          </div>
-        </div>
+        <HyperparameterPanel
+          config={hyperparams}
+          onChange={setHyperparams}
+          periods={templates[0]?.periods || []}
+          onResetDefaults={() => setHyperparams({
+            ...DEFAULT_HYPERPARAMS,
+            weights: { ...DEFAULT_HYPERPARAMS.weights },
+            nodeLimit: 5000000
+          })}
+        />
       </div>
 
       {/* Section 4: Hard Constraints Reference */}
