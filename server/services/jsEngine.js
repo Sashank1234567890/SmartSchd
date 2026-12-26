@@ -7,6 +7,10 @@
 function getBranchKey(deptOrName) {
   if (!deptOrName) return 'GEN';
   const str = String(deptOrName).toUpperCase();
+  if (str.includes('MATHEMATICS') || str.includes('MATH')) return 'MATH';
+  if (str.includes('APPLICATIONS') || /\bMCA\b/.test(str)) return 'MCA';
+  if (str.includes('VLSI')) return 'VLSI';
+  if (str.includes('AEROSPACE') || /\bAE\b/.test(str)) return 'AE';
   if (str.includes('ELECTRONIC') || str.includes('ECE') || /\bEC\b/.test(str)) return 'ECE';
   if (str.includes('ELECTRICAL') || /\bEE\b/.test(str)) return 'EE';
   if (str.includes('MECHANICAL') || /\bME\b/.test(str)) return 'ME';
@@ -17,11 +21,24 @@ function getBranchKey(deptOrName) {
   return str.split(/[\s-]+/)[0];
 }
 
+function getRoomYearKeys(nameOrNum) {
+  const keys = new Set();
+  if (!nameOrNum) return keys;
+  const str = String(nameOrNum).toUpperCase();
+  if (str.includes('PHD') || str.includes('DOCTORAL') || str.includes('RESEARCH') || str.includes('FPM')) keys.add('PHD');
+  if (str.includes('PG') || str.includes('MTECH') || str.includes('M.TECH') || str.includes('MCA') || str.includes('MSC') || str.includes('MD') || str.includes('LLM') || str.includes('MARCH') || str.includes('MBA') || str.includes('SEMINAR')) keys.add('PG');
+  if (str.includes('4TH') || str.includes('401') || str.includes('402') || str.includes('403') || str.includes('404')) keys.add('4TH');
+  if (str.includes('3RD') || str.includes('301') || str.includes('302') || str.includes('303') || str.includes('304') || str.includes('PHASE3')) keys.add('3RD');
+  if (str.includes('2ND') || str.includes('201') || str.includes('202') || str.includes('203') || str.includes('204') || str.includes('PHASE2')) keys.add('2ND');
+  if (str.includes('1ST') || str.includes('101') || str.includes('102') || str.includes('103') || str.includes('104') || str.includes('PHASE1')) keys.add('1ST');
+  return keys;
+}
+
 function getYearKey(nameOrNum) {
   if (!nameOrNum) return '1ST';
   const str = String(nameOrNum).toUpperCase();
   if (str.includes('PHD') || str.includes('DOCTORAL') || str.includes('RESEARCH') || str.includes('FPM')) return 'PHD';
-  if (str.includes('PG') || str.includes('MTECH') || str.includes('MSC') || str.includes('MD') || str.includes('LLM') || str.includes('MARCH') || str.includes('MBA') || str.includes('SEMINAR')) return 'PG';
+  if (str.includes('PG') || str.includes('MTECH') || str.includes('M.TECH') || str.includes('MCA') || str.includes('MSC') || str.includes('MD') || str.includes('LLM') || str.includes('MARCH') || str.includes('MBA') || str.includes('SEMINAR')) return 'PG';
   if (str.includes('4TH') || str.includes('401') || str.includes('402') || str.includes('403') || str.includes('404')) return '4TH';
   if (str.includes('3RD') || str.includes('301') || str.includes('302') || str.includes('303') || str.includes('304') || str.includes('PHASE3')) return '3RD';
   if (str.includes('2ND') || str.includes('201') || str.includes('202') || str.includes('203') || str.includes('204') || str.includes('PHASE2')) return '2ND';
@@ -186,6 +203,7 @@ function runJsScheduler(input, algorithm = 'combined') {
     const rDept = r.department || 'General';
     const rBranch = getBranchKey(rDept !== 'General' ? rDept : (r.name || r.roomNumber));
     const rYear = getYearKey(r.name || r.roomNumber);
+    const rYears = getRoomYearKeys(r.name || r.roomNumber);
     const rObj = {
       id,
       name: r.name || '',
@@ -194,7 +212,8 @@ function runJsScheduler(input, algorithm = 'combined') {
       capacity: r.capacity || 75,
       department: rDept,
       branch: rBranch,
-      year: rYear
+      year: rYear,
+      yearKeys: rYears
     };
     if (!roomsByType.has(rType)) roomsByType.set(rType, []);
     roomsByType.get(rType).push(rObj);
@@ -354,10 +373,12 @@ function runJsScheduler(input, algorithm = 'combined') {
     // If it's a regular Classroom: strictly bind to that year's designated home lecture hall (no other hall)
     if (sess.roomType === 'Classroom') {
       const yearHomeRooms = candRooms.filter(r => {
-        const branchMatch = (r.department && r.department !== 'General' && secDept && secDept !== 'General')
+        const nameUpper = (r.name || '').toUpperCase();
+        const deptExplicitMatch = (r.department && r.department !== 'General' && secDept && secDept !== 'General')
           ? (r.department.toLowerCase() === secDept.toLowerCase() || r.branch === secBranch)
-          : (r.branch === secBranch);
-        return branchMatch && r.year === secYear;
+          : (r.branch === secBranch || nameUpper.includes(secBranch));
+        const yearMatch = (r.yearKeys && r.yearKeys.size > 0) ? r.yearKeys.has(secYear) : (r.year === secYear);
+        return deptExplicitMatch && yearMatch;
       });
 
       if (yearHomeRooms.length > 0) {
