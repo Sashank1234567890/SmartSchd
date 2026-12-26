@@ -34,10 +34,10 @@ import SubjectsTab from './SubjectsTab';
 const PRESET_LIST = [
   {
     id: 'preset_1_nit_delhi',
-    title: 'Engineering & Technology University',
+    title: 'NIT Delhi Official (Aug–Dec 2025 Curriculum)',
     category: 'Engineering & Technology',
-    badge: '60 Sections • 61 Rooms • 328 Subjects',
-    desc: 'Full engineering university dataset: 7 engineering branches (CSE, IT, AIDS, ECE, EE, ME, CE) with 4-year B.Tech, 2-year M.Tech, and 2-year Ph.D. Minimum 5 subjects per section with specialized hardware & software labs.',
+    badge: '42 Sections • 57 Rooms • 347 Subjects',
+    desc: 'Extracted directly from official NIT Delhi B.Tech, M.Tech & MCA timetables (nitdelhi.ac.in): real LT1–LT8/ALT/Admin halls, real faculty, G1/G2 labs, and 45-min Wednesday schedule.',
     tagColor: 'bg-sky-50 text-sky-700 border-sky-200'
   },
   {
