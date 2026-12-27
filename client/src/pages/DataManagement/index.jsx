@@ -34,10 +34,10 @@ import SubjectsTab from './SubjectsTab';
 const PRESET_LIST = [
   {
     id: 'preset_1_nit_delhi',
-    title: 'NIT Delhi Official (Aug–Dec 2025 Curriculum)',
+    title: 'NIT Delhi Spring 2026 (Official Curriculum)',
     category: 'Engineering & Technology',
-    badge: '42 Sections • 57 Rooms • 347 Subjects',
-    desc: 'Extracted directly from official NIT Delhi B.Tech, M.Tech & MCA timetables (nitdelhi.ac.in): real LT1–LT8/ALT/Admin halls, real faculty, G1/G2 labs, and 45-min Wednesday schedule.',
+    badge: '37 Sections • 70 Rooms • 340 Subjects',
+    desc: 'Extracted directly from NIT Delhi Spring Semester (Jan–May 2026) Smart Timetable: 37 batches across B.Tech Y1–Y3, M.Tech, and MCA with exact LT 201–504 halls, faculty, and G1/G2 labs.',
     tagColor: 'bg-sky-50 text-sky-700 border-sky-200'
   },
   {

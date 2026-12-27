@@ -27,10 +27,17 @@ function getRoomYearKeys(nameOrNum) {
   const str = String(nameOrNum).toUpperCase();
   if (str.includes('PHD') || str.includes('DOCTORAL') || str.includes('RESEARCH') || str.includes('FPM')) keys.add('PHD');
   if (str.includes('PG') || str.includes('MTECH') || str.includes('M.TECH') || str.includes('MCA') || str.includes('MSC') || str.includes('MD') || str.includes('LLM') || str.includes('MARCH') || str.includes('MBA') || str.includes('SEMINAR')) keys.add('PG');
-  if (str.includes('4TH') || str.includes('401') || str.includes('402') || str.includes('403') || str.includes('404')) keys.add('4TH');
-  if (str.includes('3RD') || str.includes('301') || str.includes('302') || str.includes('303') || str.includes('304') || str.includes('PHASE3')) keys.add('3RD');
-  if (str.includes('2ND') || str.includes('201') || str.includes('202') || str.includes('203') || str.includes('204') || str.includes('PHASE2')) keys.add('2ND');
-  if (str.includes('1ST') || str.includes('101') || str.includes('102') || str.includes('103') || str.includes('104') || str.includes('PHASE1')) keys.add('1ST');
+  if (/\b4TH\b/.test(str)) keys.add('4TH');
+  if (/\b3RD\b/.test(str)) keys.add('3RD');
+  if (/\b2ND\b/.test(str)) keys.add('2ND');
+  if (/\b1ST\b/.test(str)) keys.add('1ST');
+  // Fallback to numeric room naming conventions only when no explicit year tag was provided
+  if (keys.size === 0) {
+    if (str.includes('401') || str.includes('402') || str.includes('403') || str.includes('404')) keys.add('4TH');
+    if (str.includes('301') || str.includes('302') || str.includes('303') || str.includes('304') || str.includes('PHASE3')) keys.add('3RD');
+    if (str.includes('201') || str.includes('202') || str.includes('203') || str.includes('204') || str.includes('PHASE2')) keys.add('2ND');
+    if (str.includes('101') || str.includes('102') || str.includes('103') || str.includes('104') || str.includes('PHASE1')) keys.add('1ST');
+  }
   return keys;
 }
 
