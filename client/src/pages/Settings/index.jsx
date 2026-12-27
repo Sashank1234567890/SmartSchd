@@ -329,12 +329,58 @@ export default function SettingsPage() {
     }));
   };
 
-  const updateTemplateBuilder = (tplId, field, value) => {
+  const updateTemplateBuilder = (tplId, field, rawValue) => {
     setTemplates(prev => prev.map(t => {
       if (t.id !== tplId) return t;
+      const parsed = rawValue === '' ? '' : parseInt(rawValue, 10);
+      const nextValue = rawValue === '' ? '' : (Number.isNaN(parsed) ? t.builder[field] : parsed);
+      const nextBuilder = { ...t.builder, [field]: nextValue };
+
+      const pCount = parseInt(nextBuilder.periodCount, 10);
+      const pMin = parseInt(nextBuilder.periodMinutes, 10);
+      const bCount = parseInt(nextBuilder.breakCount, 10);
+      const bMin = parseInt(nextBuilder.breakMinutes, 10);
+      const afterP = parseInt(nextBuilder.breakAfterPeriod, 10);
+
+      // Live-rebuild slots immediately whenever numeric builder values are valid,
+      // so clicking "Save Settings" without pressing "Generate Order" still saves the new minutes/counts.
+      const readyToRebuild =
+        Number.isFinite(pCount) && pCount >= 1 &&
+        Number.isFinite(pMin) && pMin >= 10 &&
+        Number.isFinite(bCount) && bCount >= 0 &&
+        Number.isFinite(bMin) && bMin >= 5 &&
+        Number.isFinite(afterP) && afterP >= 1;
+
       return {
         ...t,
-        builder: { ...t.builder, [field]: value }
+        builder: nextBuilder,
+        periods: readyToRebuild
+          ? buildSlotsFromSpec({
+              startTime: t.startTime,
+              periodCount: pCount,
+              periodMinutes: pMin,
+              breakCount: bCount,
+              breakMinutes: bMin,
+              breakAfterPeriod: afterP
+            })
+          : t.periods
+      };
+    }));
+  };
+
+  const normalizeBuilderOnBlur = (tplId, field, fallback, minVal) => {
+    setTemplates(prev => prev.map(t => {
+      if (t.id !== tplId) return t;
+      const cur = parseInt(t.builder[field], 10);
+      if (Number.isFinite(cur) && cur >= minVal) return t;
+      const nextBuilder = { ...t.builder, [field]: fallback };
+      return {
+        ...t,
+        builder: nextBuilder,
+        periods: buildSlotsFromSpec({
+          startTime: t.startTime,
+          ...nextBuilder
+        })
       };
     }));
   };
@@ -741,7 +787,8 @@ export default function SettingsPage() {
                       min="1"
                       max="14"
                       value={tpl.builder.periodCount}
-                      onChange={(e) => updateTemplateBuilder(tpl.id, 'periodCount', parseInt(e.target.value, 10) || 1)}
+                      onChange={(e) => updateTemplateBuilder(tpl.id, 'periodCount', e.target.value)}
+                      onBlur={() => normalizeBuilderOnBlur(tpl.id, 'periodCount', 8, 1)}
                       className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
                     />
                   </div>
@@ -752,7 +799,8 @@ export default function SettingsPage() {
                       min="15"
                       max="180"
                       value={tpl.builder.periodMinutes}
-                      onChange={(e) => updateTemplateBuilder(tpl.id, 'periodMinutes', parseInt(e.target.value, 10) || 45)}
+                      onChange={(e) => updateTemplateBuilder(tpl.id, 'periodMinutes', e.target.value)}
+                      onBlur={() => normalizeBuilderOnBlur(tpl.id, 'periodMinutes', 60, 15)}
                       className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
                     />
                   </div>
@@ -763,7 +811,8 @@ export default function SettingsPage() {
                       min="0"
                       max="4"
                       value={tpl.builder.breakCount}
-                      onChange={(e) => updateTemplateBuilder(tpl.id, 'breakCount', parseInt(e.target.value, 10) || 0)}
+                      onChange={(e) => updateTemplateBuilder(tpl.id, 'breakCount', e.target.value)}
+                      onBlur={() => normalizeBuilderOnBlur(tpl.id, 'breakCount', 1, 0)}
                       className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
                     />
                   </div>
@@ -774,7 +823,8 @@ export default function SettingsPage() {
                       min="5"
                       max="120"
                       value={tpl.builder.breakMinutes}
-                      onChange={(e) => updateTemplateBuilder(tpl.id, 'breakMinutes', parseInt(e.target.value, 10) || 30)}
+                      onChange={(e) => updateTemplateBuilder(tpl.id, 'breakMinutes', e.target.value)}
+                      onBlur={() => normalizeBuilderOnBlur(tpl.id, 'breakMinutes', 45, 5)}
                       className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
                     />
                   </div>
@@ -785,7 +835,8 @@ export default function SettingsPage() {
                       min="1"
                       max={tpl.builder.periodCount || 12}
                       value={tpl.builder.breakAfterPeriod}
-                      onChange={(e) => updateTemplateBuilder(tpl.id, 'breakAfterPeriod', parseInt(e.target.value, 10) || 1)}
+                      onChange={(e) => updateTemplateBuilder(tpl.id, 'breakAfterPeriod', e.target.value)}
+                      onBlur={() => normalizeBuilderOnBlur(tpl.id, 'breakAfterPeriod', 4, 1)}
                       className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
                     />
                   </div>
