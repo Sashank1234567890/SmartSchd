@@ -216,7 +216,7 @@ export default function HyperparameterPanel({
                   type="number"
                   min="1000"
                   max="5000000"
-                  step="10000"
+                  step="1000"
                   value={safeConfig.nodeLimit}
                   onChange={(e) => onChange({
                     ...safeConfig,
