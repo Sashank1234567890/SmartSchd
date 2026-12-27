@@ -27,13 +27,16 @@ async function prepareData(rawIds, ownerId = null) {
     sectionQuery = { ...ownerFilter, _id: { $in: rawIds } };
   }
 
-  const [settings, sections, teachers, rooms, allRawSubjects] = await Promise.all([
+  const [rawSettings, sections, teachers, rooms, allRawSubjects] = await Promise.all([
     Settings.getSingleton(ownerId),
     Section.find(sectionQuery).lean(),
     Teacher.find(ownerFilter).lean(),
     Room.find(ownerFilter).lean(),
     Subject.find(ownerFilter).lean()
   ]);
+  const settings = rawSettings && typeof rawSettings.toObject === 'function'
+    ? rawSettings.toObject()
+    : rawSettings;
 
   if (sections.length === 0) {
     throw new Error('No sections found to schedule. Please add sections in Data Management first.');
@@ -72,8 +75,12 @@ const ALGO_TIE_PRIORITY = {
 };
 
 function buildEffectiveHyperparams(dbSettings, reqConstraintConfig = {}, reqParams = {}) {
+  const plainDbSettings = dbSettings && typeof dbSettings.toObject === 'function'
+    ? dbSettings.toObject()
+    : (dbSettings || {});
+
   const effectiveWeights = {
-    ...(dbSettings.constraintConfig?.weights || {}),
+    ...(plainDbSettings.constraintConfig?.weights || {}),
     ...(reqConstraintConfig?.weights || {}),
     ...(reqParams?.weights || {})
   };
@@ -81,17 +88,17 @@ function buildEffectiveHyperparams(dbSettings, reqConstraintConfig = {}, reqPara
     ? reqConstraintConfig.maxConsecutivePeriods
     : (typeof reqParams?.maxConsecutivePeriods === 'number'
       ? reqParams.maxConsecutivePeriods
-      : (dbSettings.constraintConfig?.maxConsecutivePeriods || 3));
+      : (plainDbSettings.constraintConfig?.maxConsecutivePeriods || 3));
   const effectiveMaxStudentConsec = typeof reqConstraintConfig?.maxConsecutiveStudentPeriods === 'number'
     ? reqConstraintConfig.maxConsecutiveStudentPeriods
     : (typeof reqParams?.maxConsecutiveStudentPeriods === 'number'
       ? reqParams.maxConsecutiveStudentPeriods
-      : (dbSettings.constraintConfig?.maxConsecutiveStudentPeriods || 4));
+      : (plainDbSettings.constraintConfig?.maxConsecutiveStudentPeriods || 4));
   const effectiveAvoidSameSubj = typeof reqConstraintConfig?.avoidSameSubjectSameDay === 'boolean'
     ? reqConstraintConfig.avoidSameSubjectSameDay
     : (typeof reqParams?.avoidSameSubjectSameDay === 'boolean'
       ? reqParams.avoidSameSubjectSameDay
-      : (dbSettings.constraintConfig?.avoidSameSubjectSameDay !== false));
+      : (plainDbSettings.constraintConfig?.avoidSameSubjectSameDay !== false));
 
   const effectiveConstraintConfig = {
     weights: effectiveWeights,
@@ -101,12 +108,12 @@ function buildEffectiveHyperparams(dbSettings, reqConstraintConfig = {}, reqPara
   };
 
   const settings = {
-    ...dbSettings,
+    ...plainDbSettings,
     constraintConfig: effectiveConstraintConfig
   };
 
-  const customTimeLimit = parseInt(reqParams?.timeLimitMs, 10) || dbSettings.engineDefaults?.backtrackingTimeLimitMs || 10000;
-  const customNodeLimit = parseInt(reqParams?.nodeLimit, 10) || dbSettings.engineDefaults?.backtrackingNodeLimit || 500000;
+  const customTimeLimit = parseInt(reqParams?.timeLimitMs, 10) || plainDbSettings.engineDefaults?.backtrackingTimeLimitMs || 10000;
+  const customNodeLimit = parseInt(reqParams?.nodeLimit, 10) || plainDbSettings.engineDefaults?.backtrackingNodeLimit || 500000;
 
   return {
     settings,
