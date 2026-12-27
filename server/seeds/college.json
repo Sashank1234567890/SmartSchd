@@ -3,7 +3,7 @@
   "title": "NIT Delhi Spring 2026 (Official Curriculum)",
   "category": "Engineering & Technology",
   "description": "Extracted directly from NIT Delhi Spring Semester (Jan\u2013May 2026) Smart Timetable: 37 batches across B.Tech Y1\u2013Y3, M.Tech, and MCA with exact LT 201\u2013504 halls, faculty, and G1/G2 labs.",
-  "badge": "37 Sections \u2022 70 Rooms \u2022 340 Subjects",
+  "badge": "37 Sections \u2022 72 Rooms \u2022 340 Subjects",
   "sections": [
     {
       "name": "CE-1st",
@@ -201,14 +201,28 @@
     },
     {
       "roomNumber": "LT 201",
-      "name": "LT 201 \u2014 CSE 1st & 2nd Year Lecture Theatre",
+      "name": "LT 201 \u2014 CSE 1st Year Lecture Theatre",
       "type": "Classroom",
       "capacity": 80,
       "department": "Computer Science"
     },
     {
       "roomNumber": "ALT1",
-      "name": "ALT1 \u2014 CSE 1st & 2nd Year Lecture Theatre",
+      "name": "ALT1 \u2014 CSE 1st Year Lecture Theatre",
+      "type": "Classroom",
+      "capacity": 80,
+      "department": "Computer Science"
+    },
+    {
+      "roomNumber": "ALT3",
+      "name": "ALT3 \u2014 CSE 2nd Year Lecture Theatre",
+      "type": "Classroom",
+      "capacity": 80,
+      "department": "Computer Science"
+    },
+    {
+      "roomNumber": "LT 102",
+      "name": "LT 102 \u2014 CSE 2nd Year Lecture Theatre",
       "type": "Classroom",
       "capacity": 80,
       "department": "Computer Science"

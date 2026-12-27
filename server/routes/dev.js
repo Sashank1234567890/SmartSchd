@@ -305,7 +305,7 @@ router.get('/presets', (req, res) => {
       id: 'preset_1_nit_delhi',
       title: 'NIT Delhi Spring 2026 (Official Curriculum)',
       category: 'Engineering & Technology',
-      badge: '37 Sections • 70 Rooms • 340 Subjects',
+      badge: '37 Sections • 72 Rooms • 340 Subjects',
       desc: 'Extracted directly from NIT Delhi Spring Semester (Jan–May 2026) Smart Timetable: 37 batches across B.Tech Y1–Y3, M.Tech, and MCA with exact LT 201–504 halls, faculty, and G1/G2 labs.'
     },
     {
