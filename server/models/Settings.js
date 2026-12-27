@@ -165,7 +165,7 @@ settingsSchema.statics.getSingleton = async function(ownerId = null) {
         }
       }
     }
-    if (doc.periods && doc.periods.length <= 7) {
+    if (!doc.periods || doc.periods.length === 0) {
       doc.periods = defaultPeriods;
       modified = true;
     }
